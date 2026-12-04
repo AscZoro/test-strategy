@@ -1,386 +1,428 @@
 **Project Release:** Release V1.0
 
-**Date:** 2026-09-21
+**Date:** 2026-12-04
 
-Author | Senior QA Director / Release Risk Manager
+**Author:** Senior QA Director & Release Risk Manager
 
 ### Change Control
-Issue Date | Version | Details | Author
----|---|---|---
-2026-09-21 | 1.0 | Initial enterprise test strategy publication for AD-488 avatar upload and crop flow | Senior QA Director / Release Risk Manager
+| Issue Date | Version | Details | Author |
+|---|---|---|---|
+| 2026-12-04 | 1.0 | Initial publication of enterprise avatar upload and crop test strategy for AD-488 | Senior QA Director & Release Risk Manager |
 
-## 1. Scope
-This test strategy governs the authenticated avatar upload and crop capability for Issue AD-488 within the authorized cloud ecosystem and covers the complete request path from authenticated browser session evaluation through gateway acceptance, synchronous malware scanning, file signature inspection, storage persistence, CDN invalidation, and live UI propagation. The core business boundary is narrow but technically deep: a single authenticated user uploads one avatar image in JPEG or WebP format, optionally defining crop coordinates as part of the user interaction, and the platform must process the raw binary on the server-side path only. No client-side compression, canvas transformation, or local image processing is permitted. The network flow begins with a browser session presenting a fresh cookie-backed token to the application shell, which conditionally renders the avatar modification control only after session validity is confirmed. When a user submits an upload, the browser posts the raw multipart payload to the dedicated API Gateway route responsible for upload admission control, bandwidth policing, authorization verification, and forwarding to the server-side processing path. That gateway route must enforce a 401 rejection for missing or expired credentials before any storage interaction occurs.
+## 1. Executive Summary
 
-Once admitted, traffic is routed through a strict ordered chain. The API Gateway applies request filtering and passes the image package into synchronous malware inspection and deep header-byte parsing logic before any long-term write is attempted. The malware scanning path is treated as inline and blocking, not asynchronous, meaning the response timer includes scanner execution time. The file-type verification cannot rely on extension checks; instead, the service must read image magic numbers and reject renamed text or script files masquerading as .jpg or .webp. For JPEG, common header validation includes SOI marker inspection such as FF D8 FF patterns; for WebP, validation includes RIFF and WEBP container signatures. If scan and signature checks pass, the system persists the object to the designated cloud bucket namespace and records metadata required to associate the image with the user profile. Immediately after persistence, the platform emits a CDN invalidation or purge event so stale profile images are removed from edge caches and the updated avatar is retrievable across global delivery points.
+This enterprise test strategy governs the validation of the authenticated avatar upload and crop capability described in Issue AD-488. The solution under test is a tightly controlled media-ingestion workflow that begins in an authenticated browser session, traverses an API Gateway enforcement layer, executes synchronous malware and file-signature validation, persists approved files into an authorized cloud storage bucket hierarchy, and triggers immediate CDN invalidation so that all user-facing profile surfaces render the new avatar without a full page reload. From a release-risk perspective, this flow is deceptively simple at the user experience layer yet operationally complex because it intersects identity enforcement, binary payload inspection, threat prevention, low-latency storage write paths, distributed cache coherency, asynchronous UI propagation, and public content delivery timing guarantees.
 
-The scope also includes server-side crop parameter handling because the downstream pipeline context identified this as an in-scope gap requiring explicit coverage. Crop behavior is therefore incorporated into the strategy as a validated server-side transformation request linked to the single-avatar upload transaction. Crop coordinates, dimensions, aspect constraints, and image boundary rules must be validated on the server to prevent out-of-range extraction, integer overflow-style abuse, or unauthorized manipulation of previously stored assets. The expected request path is that the front-end sends either the raw binary plus crop metadata or a two-step upload and crop confirmation transaction, but under all cases the crop operation is considered part of the same protected backend workflow and must not bypass authentication, malware inspection, or storage authorization controls. The crop result becomes the canonical avatar artifact that is distributed to the public profile and header components.
+The network flow under test is explicitly server-governed and must demonstrate that a browser with a fresh session cookie can access the avatar edit control while browsers with expired or missing tokens cannot even render an interactive upload surface. When an authenticated user submits an image, the front-end posts the raw binary payload over HTTPS to the backend entry point routed through a dedicated API Gateway. The gateway is expected to enforce request admission rules before downstream processing, including authentication verification, request size limit rejection, content-type gatekeeping, and non-bypass routing so that direct unauthorized storage writes are impossible. Once admitted, the payload enters a controlled processing pipeline where header bytes are parsed for file signature validation, malware inspection executes inline and synchronously, and only then is the object written into a specialized bucket prefix associated with avatar assets.
 
-From a network topology standpoint, the strategy assumes a browser client, web application tier, API Gateway upload endpoint, scanning and validation services, object storage bucket, profile metadata service, CDN distribution plane, and reactive UI subscribers. The browser does not directly execute transformation logic but does initiate upload transfer over HTTPS. The gateway route is expected to terminate TLS, inspect authentication context, evaluate request size, and hand off the payload for synchronous inspection. The scanner checks the binary against malware signatures or deterministic stub outcomes in lower environments. The header-validation microservice or library examines actual content bytes. Storage commitment occurs only after both validations succeed. Following storage, a cache purge event invalidates the previous avatar path or versioned object reference. Finally, DOM-bound reactive components refresh the avatar image source without a full-page reload, ensuring visible synchronization across profile cards, navigation header bars, and any concurrently active views.
+The API Gateway routing logic is a central quality and security dependency in this strategy. The gateway must resolve the upload route to the avatar ingestion service based on path, method, and authorization state. Invalid or expired cookie-derived token states must short-circuit at the gateway with an HTTP 401 response without invoking the malware inspection service or storage tier. Payloads larger than 5.00MB must be blocked before incurring unnecessary downstream compute consumption. Requests claiming a supported extension but carrying mismatched magic numbers must be rejected after deep header analysis. The strategy therefore validates that gateway policy chains, request filtering predicates, and service route mappings are not merely configured but behaviorally enforced under both nominal and adversarial conditions.
 
-Performance boundaries are explicitly in scope. The end-to-end SLA requires the total user-visible path of upload transport, malware scan, storage commitment, CDN distribution readiness, and active-view refresh to complete within 2.0 seconds under a standard 4G network shaping constraint. That requirement creates a tightly budgeted distributed transaction, so test activities must capture segment timings at the gateway, scan service, validation layer, storage client, invalidation call, and browser repaint event. The strategy therefore treats observability as a test dependency, not an operational afterthought. Trace correlation IDs must flow from ingress through storage and purge events so timing analysis can isolate latency contributions. Without segment-level telemetry the SLA cannot be credibly certified.
+Malware scanning is also considered a release-critical control because the architecture mandates synchronous inline inspection before storage commitment. This implies no asynchronous quarantine queue is allowed to decouple security verification from persistence. The inspection algorithmic expectation, from a test standpoint, is that the service examines the uploaded binary for known malicious signatures, malformed header anomalies, suspicious byte sequences, and file-structure inconsistencies. Although the internal scanner engine may vary by vendor, this strategy verifies observable behavior: scan must complete before storage write, must produce a deterministic pass/fail outcome, must log a traceable verdict, and must prevent the object from reaching long-term storage when malicious or corrupted content is identified. Deep header byte parsing must additionally prove resistance to extension spoofing, such as renamed shell scripts or text files submitted as .jpg or .webp artifacts.
 
-A representative failed upload response within scope is shown below to standardize negative-path assertions and contract validation for UI messaging and service behavior.
+CDN edge cache invalidation is another critical release element because user acceptance depends on immediate visual consistency across profile views, header components, and any active user sessions observing the updated avatar. The strategy validates that successful storage commit events synchronously or near-synchronously trigger a purge or version-busting mechanism to invalidate stale edge content across the public delivery network. The quality risk here is not only whether an invalidation API is called, but whether the observable public fetch path returns the new avatar rapidly enough to satisfy the two-second end-to-end SLA under 4G-constrained conditions. This demands test instrumentation spanning the complete path from upload initiation through cache purge request issuance, object availability in the bucket, edge propagation, and final browser DOM replacement without a hard reload.
+
+The release objective is therefore broader than basic functional acceptance. It is to provide defensible assurance that authentication gating, crop behavior, gateway routing, malware prevention, magic-number validation, storage persistence, cache invalidation, and multi-view synchronization operate as one coherent control plane. The current upstream self-healing output reports a confidencescore of 73, below the threshold target of 75, with specific gaps around crop parameter validation, fresh-token edge conditions, gateway-specific oversize enforcement, real CDN propagation confirmation, SLA percentile instrumentation, and proof that direct-to-storage bypass is impossible. This strategy directly addresses those residual gaps, classifies the release risk as High pending completion of nonfunctional and security evidence, and establishes the execution model, tooling stack, resource expectations, defect governance, and incident response actions required to safely progress toward release readiness.
+
+Mock failed upload response example for gateway rejection due to invalid type and oversize path precedence testing:
 
 {
-  "timestamp": "2026-09-21T10:15:44Z",
-  "status": 401,
-  "error": "Unauthorized",
-  "code": "AVATAR_AUTH_REQUIRED",
-  "message": "A valid authenticated session is required to upload or crop an avatar.",
-  "path": "/api/profile/avatar",
-  "correlationId": "ad488-auth-401-0001"
+  "timestamp": "2026-12-04T10:15:11.392Z",
+  "path": "/api/profile/avatar/upload",
+  "status": 400,
+  "error": "Bad Request",
+  "code": "AVATAR_UPLOAD_REJECTED",
+  "message": "Upload failed validation at gateway",
+  "details": {
+    "authState": "VALID",
+    "declaredMimeType": "image/jpeg",
+    "detectedMimeType": "application/x-msdownload",
+    "sizeBytes": 5253361,
+    "maxAllowedBytes": 5242880,
+    "correlationId": "ad488-gw-7f3b2e91"
+  }
 }
 
-## 2. Change Control
-Issue Date | Version | Details | Author
----|---|---|---
-2026-09-21 | 1.0 | Initial baseline for enterprise avatar upload and crop test strategy | Senior QA Director / Release Risk Manager
+## 2. Test Strategy Overview
 
-## 3. Objectives
-The primary objective of this strategy is to establish evidence that the avatar upload and crop capability behaves correctly, securely, and predictably across UI, gateway, integration, storage, CDN, and synchronization layers. This includes proving that authentication gating is enforced consistently at both the presentation layer and the gateway authorization layer. The upload control must remain hidden or disabled for missing and expired sessions, yet even if a direct API call is attempted, the backend must still produce a standards-based 401 Unauthorized response. The objective is therefore not merely visual gating but defense in depth. The strategy seeks to confirm that every route to asset mutation is protected by fresh session validation and that session state transitions are handled deterministically.
+This strategy uses a layered verification model that maps directly to the approved architecture and the upstream scope boundaries. Testing spans Component/UI, API, Service/Integration, System End-to-End, Security Validation, Performance/Non-Functional, Audit Logging Verification, and Resilience/Fault Tolerance. Each layer exists to prove not only the correctness of isolated behaviors but the enforcement of sequencing constraints that are essential to safe media ingestion. The prescribed order of operations is: token-gated UI exposure, gateway admission control, file size boundary enforcement, file signature validation, malware scanning, storage commit, CDN purge, and browser-side asynchronous avatar refresh. Any deviation from that order constitutes a release-significant defect because it can expose unauthorized upload paths, permit unsafe content persistence, or degrade consistency across the user interface.
 
-A second objective is to verify that the ingress pipeline preserves content integrity and enforces exact file acceptance constraints. The platform must admit JPEG and WebP payloads only, permit uploads up to exactly 5.00MB, and reject 5.01MB or larger payloads. These rules are validated at the gateway and service layers using boundary tests, equivalence partitions, and malicious spoofing scenarios. The objective extends beyond extension validation into deep header-byte parsing because the architecture explicitly requires magic-number inspection. This means the strategy must prove the system rejects renamed shell scripts, text files, malformed binaries, and truncated image artifacts even when filenames suggest a supported format. The desired result is a hardened content admission path that protects downstream storage and rendering systems from unexpected payload classes.
+The exact network path to be validated begins with a browser in an authenticated state over TLS 1.2 or higher. The browser submits a multipart or binary request to the API Gateway endpoint associated with avatar uploads. The gateway performs cookie/session validation and translates accepted requests to the downstream avatar ingestion service using route policy and service discovery configuration. The ingestion service forwards the object stream through security validators, including magic-number header inspection and malware scanning hooks. If the payload is approved, the service writes the binary to the designated bucket folder under the authorized cloud ecosystem, emits a storage completion event or synchronous callback, and initiates CDN cache invalidation so future GET requests for the avatar resource return the updated object. Browser clients already displaying the old avatar must receive updated state through dynamic DOM mutation or state-store refresh without a full document reload.
 
-A third objective is to confirm ordered backend execution across the processing chain. The intended sequence is gateway receive, auth verification, malware scan, file signature validation, crop parameter validation where applicable, storage commit, CDN invalidation, and UI synchronization. If any stage fails, downstream stages must not execute. That means an infected file cannot be written, an invalid header cannot produce a CDN purge, and an unauthorized crop request cannot mutate an existing image. The strategy therefore aims to assert not only outcomes but sequence integrity using traces, event logs, and storage inspection. This is critical because distributed pipelines often appear functionally correct at the UI layer while silently violating ordering guarantees underneath.
+API Gateway routing logic will be assessed with special attention to path-level and header-level determinism. The route for avatar upload must only be exposed to the authenticated profile-edit domain and must reject attempts to reach storage endpoints directly. Test probes will validate that request rewriting, header propagation, correlation ID injection, timeout handling, body-size limitation, and authentication middleware ordering behave consistently. In particular, the strategy will determine whether the gateway rejects unauthenticated or expired requests before body buffering, whether 5.01MB payloads are denied at the gateway edge rather than by the application tier, and whether route policies prevent content-type ambiguity from circumventing deep validation. This is necessary to close a specific upstream gap identified by the reviewer around proof of gateway-specific enforcement.
 
-A fourth objective is performance certification against the 2.0-second end-to-end service level under 4G network shaping. This target is aggressive given the need for synchronous malware inspection and real-time propagation. The objective requires decomposing the latency budget across multiple subsystems: browser upload transmission, API Gateway evaluation, scanner duration, header validation time, storage write completion, cache purge propagation, and dynamic DOM refresh. Each segment must remain within budget so that the aggregate user experience completes on time. Test evidence must include repeated measurements, percentile analysis, and trace-aligned logs to identify whether bottlenecks occur in edge purge completion, scanner throughput, or front-end state propagation.
+The malware scanning and file validation subsystem will be tested in both pass and fail modes using curated binary fixtures. Valid JPEG and WebP images with correct signatures form the acceptance baseline. Negative fixtures include extension-spoofed text files, executables renamed to image extensions, malformed binary headers, truncated files, and intentionally flagged malware samples using safe test signatures where permitted. The strategy assumes scanner observability through logs, callbacks, or mock integration in lower environments and requires evidence that failed scans do not proceed to storage or purge operations. Additionally, server-side crop parameter validation will be treated as part of the media processing contract: crop coordinates, aspect ratio constraints, boundary clamps, and negative values must be validated to ensure no out-of-bounds reads or corrupted avatars are persisted.
 
-A fifth objective is to verify that avatar changes are visible immediately across active user views and header bars without forcing a full browser refresh. This requires validation of asynchronous UI state propagation, event-driven refresh behavior, cache-busting semantics, and DOM mutation logic. The strategy must ensure that once the storage and invalidation steps complete, all subscribed surfaces render the updated avatar using fresh asset references or properly invalidated cached paths. Browser instrumentation must confirm no full document reload event occurs, and multi-session observation must prove that active views reconcile to the latest avatar state within acceptable timing.
+The CDN edge behavior is addressed as an end-to-end consistency problem rather than a narrow infrastructure action. A successful cache purge event is insufficient if stale content remains visible in one region or in a browser component after the nominal purge completes. Therefore, the strategy includes both synthetic and real-path validation where possible: direct observation of purge listener events in controlled environments, object version checks in storage, and repeated public fetches through CDN edge paths to verify that stale TTL is invalidated promptly. DOM mutation observers, network request interceptors, and client performance marks will be used to confirm that the new avatar appears across profile and header components without a full page navigation.
 
-A sixth objective is to close the recognized quality gap related to cropping. Since the pipeline review identified insufficient prior coverage for server-side crop behavior, this strategy explicitly adds test objectives for crop coordinate validation, aspect ratio enforcement, persistence of the cropped result, authorization on crop submission, rejection of out-of-bounds crop requests, and verification that crop metadata does not bypass binary validation rules. This objective ensures the final strategy coverage aligns with the reported confidence score while remediating the known gap before release.
+Execution governance for this strategy acknowledges the upstream Human-in-the-Loop Gate 2 pause. No environment activation beyond planning assumptions should occur without valid architectural approval; however, this document defines the complete downstream execution blueprint so the organization can proceed immediately once approval is granted. The test strategy also integrates defect triage, automation entry and exit criteria, risk scoring, resource estimation, and release sign-off tables so it can function as the single source of truth for AD-488 validation. The primary quality outcome is a quantifiable demonstration that all 12 stated test objectives plus the 6 reviewer-identified gaps are covered by a reproducible, traceable, automation-enabled test program.
 
-### 3.1 In Scope
-- Authenticated avatar upload flow
-- Avatar cropping capability as part of the user story
-- Front-end state validation for avatar modification access
-- API Gateway routing and request filtering for uploads
-- Server-side image ingestion workflow
-- Inline malware inspection
-- Deep file header validation
-- Cloud bucket storage for validated images
-- Immediate CDN cache purge/invalidation
-- Real-time avatar synchronization across active views and header bars
-- JPEG and WebP file support
-- Single image avatar upload behavior
-- Server-side crop parameter validation and cropped image persistence
+## 3. Testing Overview
+
+The testing overview for AD-488 is built around strict scope control and high-fidelity verification of a media upload pipeline that touches identity, security, network filtering, storage, and cache distribution. In scope are authenticated avatar upload, crop capability, hidden/disabled UI behavior for invalid sessions, dedicated API Gateway routing, server-side only image processing, synchronous inline malware scanning, magic-number validation, 5MB boundary enforcement, JPEG and WebP support, specialized cloud bucket persistence, immediate CDN cache invalidation, cross-view synchronization, and dynamic DOM refresh without full page reload. Out of scope are client-side compression, local scaling engines, front-end canvas manipulation, unsupported file formats such as PNG/SVG/GIF, batch uploads, multi-image profile header changes, and any storage deployment outside the authorized cloud ecosystem. These boundaries are enforced in both test design and environment provisioning to avoid scope leakage.
+
+Testing will progress through increasingly integrated layers. At the Component/UI layer, automation verifies the visibility and enabled state of avatar controls according to browser session token freshness, including near-expiry and refresh-race scenarios not fully covered upstream. At the API layer, contract and negative tests validate HTTP status codes, request rejection precedence, correlation IDs, and error schema consistency. At the Service/Integration layer, tests confirm exact sequencing among validation, malware scan, persistence, and purge trigger. At the End-to-End layer, multi-session browser orchestration validates that the changed avatar becomes visible across active user views and header bars under realistic network throttling without full reloads. At the Security layer, adversarial payloads and bypass attempts verify control effectiveness. At the Performance layer, timing harnesses measure the full upload-to-edge-availability interval with percentile-based reporting.
+
+The architecture imposes several technical assertions that the testing overview must operationalize. First, the front end must not perform image compression or canvas processing. This will be validated by network capture, browser API instrumentation, and code-level inspection of client bundles where permissible to ensure raw binary transfer semantics. Second, the gateway is not just a transport proxy but the policy enforcement point for authentication, bandwidth management, and request filtering. Third, malware scanning and header parsing must happen synchronously before storage. Fourth, storage completion must trigger immediate CDN invalidation with measurable edge impact. Fifth, the browser must update the avatar through state propagation and DOM mutation rather than navigation reload. Each assertion becomes a traceable quality gate with explicit evidence requirements.
+
+To verify network behavior rigorously, the test program will instrument browser requests, gateway access logs, service traces, storage event metadata, and CDN invalidation logs using a shared correlation ID. Browser-side capture will establish request start time, payload size, token state, and response receipt. Gateway and service logs will validate route resolution, rejection reason, body-size handling, and inspection sequencing. Storage telemetry will confirm object path, metadata, ETag or version identifiers, and write completion times. CDN traces will verify purge request submission, propagation markers where available, and cache miss-to-hit transitions after invalidation. This observability model is necessary to prove the entire flow under the two-second SLA, especially because the acceptance criteria require public profile edge distribution, not simply backend completion.
+
+A representative failed upload path will be exercised to validate user-facing error semantics and telemetry consistency. For example, an authenticated request carrying a 5.01MB renamed shell script with a .jpg extension should be intercepted according to the appropriate precedence rules, generate a structured rejection response, produce a gateway or validator log with a traceable correlation ID, and render an interface error banner without partial storage side effects. Equivalent tests will verify expired session uploads, malformed crop coordinates, unsupported MIME types, malware-positive binaries, and CDN purge failures. In each case, the strategy expects deterministic outcomes, no orphaned objects in storage, and no stale avatar replacement in any UI observer session.
+
+This testing overview also expands the upstream confidence model. The supplied confidencescore is 73, indicating meaningful but incomplete coverage. To raise confidence, the strategy introduces explicit tests for server-side crop parameter validation and persistence, fresh-token timing edges including clock skew and refresh race, gateway-specific oversize rejection, real CDN propagation confirmation across edge fetches, percentile-driven timing harnesses for the 2.0 second SLA, and storage bypass controls proving all uploads are forced through the gateway. These additions create a more complete and auditable release posture while preserving strict adherence to the original user story boundaries.
+
+### 3.2 Test Scope
+
+#### 3.2.1 In Scope
+- Authenticated avatar upload flow for single avatar image updates.
+- Avatar crop capability including server-side crop parameter validation, bounds enforcement, aspect ratio rules, and persistence verification.
+- Avatar modification UI visibility and enabled-state control based on fresh, valid session cookies.
+- Dedicated API Gateway request routing, authentication filtering, size boundary enforcement, and route non-bypass validation.
+- Server-side only image ingestion and processing with explicit validation that no client-side compression, scaling, or canvas manipulation occurs.
+- Synchronous inline malware inspection before storage commitment.
+- Deep header byte parsing and magic-number verification for JPEG and WebP only.
+- File size acceptance at exactly 5.00MB and rejection at 5.01MB and above.
+- Cloud bucket persistence into specialized avatar folders within the authorized cloud ecosystem.
+- Immediate CDN invalidation and public fetch consistency after successful avatar update.
+- Dynamic DOM-based UI refresh across profile views and header bars without full browser page reload.
+- Audit logging, traceability, and resilience validation for gateway, scanner, storage, and purge dependencies.
 
 #### 3.2.2 Out of Scope
-- Client-side compression tools: excluded because the architecture explicitly mandates server-side only execution and prohibits browser-side processing algorithms.
-- Local image scaling engines: excluded because no client machine transformation is permitted in the approved design.
-- Front-end canvas manipulation scripts: excluded because canvas processing is outside the authorized implementation pattern.
-- PNG uploads: excluded because the MIME whitelist is restricted to JPEG and WebP only.
-- SVG uploads: excluded because vector formats are not permitted in the avatar ingestion scope.
-- GIF uploads: excluded because animated or alternate raster formats are not part of the accepted upload matrix.
-- Raw design file uploads: excluded because source design artifacts are not supported profile assets.
-- Concurrent batch uploads: excluded because the scope requires single-avatar uploads only.
-- Multi-image profile header adjustments: excluded because the story concerns only one avatar asset tied to one user profile identity.
-- Storage infrastructures outside the authorized cloud ecosystem: excluded to preserve environmental compliance boundaries and because no alternate deployment targets are approved for this release.
-- Deep CDN vendor benchmarking across multiple providers: excluded because the current solution validates the configured enterprise CDN path, not comparative product assessment.
-- Client offline upload retry behavior beyond a single transactional flow: excluded because resilience enhancements of that class are not described in the accepted requirements.
+- Client-side image compression tools, browser-based scaling engines, or front-end canvas manipulation scripts because the architecture explicitly forbids client-side processing.
+- Support for PNG, SVG, GIF, raw design files, or any format other than JPEG and WebP because the acceptance criteria restrict the whitelist.
+- Concurrent batch uploads or multi-image profile header adjustments because the scope defines a single avatar upload scenario only.
+- Storage infrastructure outside the authorized cloud ecosystem because the implementation boundary prohibits external targets.
+- Broader account profile management workflows unrelated to avatar display or propagation because they are not part of AD-488.
+- Enterprise-wide CDN strategy redesign, scanner-vendor certification, or IAM modernization efforts beyond the controls needed to validate this upload path.
 
-## 4. Test Approach
-This strategy uses layered verification across Component/UI, API/Gateway, Service/Integration, E2E/System, Non-Functional/Performance, and Security Validation levels. Test design techniques include requirement-to-test traceability mapping across AC-01 through AC-05, state transition testing for authentication states, decision table coverage for access gating outcomes, boundary value analysis for 5.00MB and 5.01MB thresholds, equivalence partitioning for allowed and disallowed file classes, negative testing of unauthorized and malformed conditions, file signature testing with spoofed extensions, workflow sequencing validation, latency budget decomposition, DOM state verification, cardinality validation for single upload behavior, and risk-based integration coverage. Execution governance includes a Human-in-the-Loop Gate 2 checkpoint before full automation expansion.
+## 4. Test Strategy Details
+
+### 4.1 Test Approach
+
+The approach combines risk-based prioritization, requirements traceability, and automation-first execution. Critical-path tests target the admission path through the API Gateway, malware scan sequencing, file signature verification, storage commit, cache invalidation, and UI propagation. Lower-risk but still necessary tests validate usability controls, logging, negative edge cases, and resilience under transient dependency failures. The execution sequence is designed to detect architecture-breaking faults early: authentication gating and route enforcement are verified before valid upload testing; file validation and malware failure paths are exercised before storage and CDN checks; and only after control-path stability is established does the team progress to SLA timing and multi-session synchronization validation.
 
 #### 4.1.1 Test Types
-*Describe all the test types in this project and provide the general testing timeline.*
 
 ##### Test Environments versus Test Types
-Ref # | Test Type | Dev | QA | UAT | Pre-Prod | Prod
----|---|---|---|---|---|---
-1 | Accessibility Testing | X | X | X |  |  
-2 | Automation Testing | X | X | X | X |  
-3 | BCP / DR Testing |  |  |  | <Section Details> | <Section Details>
-4 | Business E2E Testing |  | X | X | X |  
-5 | Chaos Testing |  |  |  | <Section Details> |  
-6 | Compliance / Controls Testing |  | X | X | X |  
-7 | Data Quality |  | X | X | X |  
-8 | Functional / Integration Testing | X | X | X | X |  
-9 | Infrastructure Testing |  | X |  | X |  
-10 | IT E2E Testing |  | X | X | X |  
-11 | Journey Testing |  | X | X | X |  
-12 | Parallel Testing |  |  |  | <Section Details> |  
-13 | Performance Testing |  | X |  | X |  
-14 | Regression Testing | X | X | X | X |  
-15 | Security Testing | X | X | X | X |  
-16 | Smoke Testing (Production) |  |  |  |  | <Section Details>
-17 | State Readiness Testing |  | X | X | X |  
-18 | UAT / Ops Testing |  |  | X | X |  
-19 | Unit / Configuration testing | X |  |  |  |  
+| Ref # | Test Type | Dev | QA | UAT | Pre-Prod | Prod |
+|---|---|---|---|---|---|---|
+| 1 | Accessibility Testing | X | X | X |  |  |
+| 2 | Automation Testing | X | X |  | X |  |
+| 3 | BCP / DR Testing |  |  |  | X |  |
+| 4 | Business E2E Testing |  | X | X | X |  |
+| 5 | Chaos Testing |  |  |  | X |  |
+| 6 | Compliance / Controls Testing |  | X | X | X |  |
+| 7 | Data Quality | X | X |  | X |  |
+| 8 | Functional / Integration Testing | X | X | X | X |  |
+| 9 | Infrastructure Testing |  | X |  | X |  |
+| 10 | IT E2E Testing |  | X |  | X |  |
+| 11 | Journey Testing |  | X | X | X |  |
+| 12 | Parallel Testing |  |  |  | <Section Details> |  |
+| 13 | Performance Testing |  | X |  | X |  |
+| 14 | Regression Testing | X | X | X | X |  |
+| 15 | Security Testing | X | X |  | X |  |
+| 16 | Smoke Testing (Production) |  |  |  |  | X |
+| 17 | State Readiness Testing |  | X | X | X |  |
+| 18 | UAT / Ops Testing |  |  | X | X |  |
+| 19 | Unit / Configuration testing | X |  |  |  |  |
 
-Functional testing will validate core business behavior across the authenticated avatar lifecycle, covering UI access gating, successful binary upload, crop submission, persisted profile association, and avatar rendering updates across all active views. Execution will begin in Dev for early service contract confirmation using mocked scanner and CDN responses, then scale in QA with integrated gateway, malware inspection, storage bucket, and observable cache invalidation hooks, and finally be replayed in UAT and Pre-Prod for business signoff and release confidence. Functional suites will include positive flows for fresh-session JPEG and WebP uploads under 5MB, exact-boundary acceptance at 5.00MB, and server-side crop execution with valid aspect and coordinate metadata. Browser sessions will be instrumented to assert component visibility rules, while API assertions will verify response bodies, storage keys, and metadata persistence. A concrete functional test case will submit a 4.8MB JPEG using a valid token and crop rectangle within image boundaries, then assert gateway 200/201 success, malware scan pass, correct object creation in the avatar bucket folder, cache purge event emission, and asynchronous DOM image refresh without a full document reload.
+Functional testing will validate the happy-path and rule-based behavior of the avatar upload and crop workflow across UI, API, and service layers. Execution will begin in Dev using service virtualization for the malware scanner and CDN purge callback to stabilize the baseline workflow, then expand into QA and Pre-Prod with live integration points. The functional suite includes authenticated UI access, upload of valid JPEG and WebP files, crop parameter submission, successful storage path verification, and immediate avatar replacement in profile and header components. Environment configuration includes browser automation with session-cookie injection, API test clients with correlation ID support, and read-only bucket observability. A concrete example test case uploads a structurally valid 4.9MB JPEG using a fresh token, applies crop coordinates within allowed bounds, asserts HTTP 200 or success response, verifies the scanner pass event precedes storage write, checks that the object exists in the avatar bucket prefix, confirms a CDN purge event was emitted, and verifies both profile and header avatars update without a page refresh.
 
-Negative testing will deliberately attempt unsupported, unauthorized, and malformed interactions in order to prove the system fails safely and predictably. These scenarios will run predominantly in QA and Pre-Prod environments where logging and trace visibility are sufficient to confirm that invalid transactions stop at the right stage. Negative coverage will include missing token uploads, expired token uploads, direct API calls bypassing the hidden UI, unsupported MIME types, malformed multipart payloads, invalid crop coordinates, duplicate submission attempts, and corruption introduced into the image stream. The environments will use deterministic mocks for malware-positive samples when policy restricts live malicious test artifacts, and gateway logs will be correlated to application error banners for consistent user-facing behavior. A concrete negative test case will rename a shell script to avatar.webp and submit it with a valid session; the expected result is rejection after magic-number inspection with no storage write, no purge event, an auditable validation error code, and a UI notification indicating unsupported file content. This testing type directly supports resilience against bypass attempts and incomplete client-side defenses.
+Negative testing will probe rejection semantics, failure isolation, and side-effect prevention across all control points in the pipeline. This suite will run primarily in QA and Pre-Prod because it requires observability into gateway logs, validator responses, and storage non-creation outcomes. The environment must support crafted invalid binaries, spoofed extensions, expired tokens, malformed multipart boundaries, and out-of-range crop coordinates. Negative execution is not limited to API responses; it confirms that downstream services are not triggered when upstream validation should block the request. A concrete example test case submits a 5.01MB file named avatar.jpg that actually contains plain text data with an expired session token. The test verifies the precedence order chosen by the system, confirms a deterministic 401 or validation error according to design, checks that no storage artifact was created, ensures no CDN purge call was generated, and validates that the UI renders an error banner while preserving the previous avatar state. This testing type is essential to proving safe failure behavior and closing defect leakage risks.
 
-Boundary testing will focus on exact threshold handling for file size, crop dimensions, and coordinate validity, because the release contains strict acceptance criteria that can easily regress under serializer changes or gateway policy updates. Execution will occur in Dev and QA first to validate deterministic boundary generators, followed by Pre-Prod confirmation using production-like gateway policies and object storage quotas. The 5MB acceptance rule will be validated with files engineered to exact byte lengths of 5.00MB and 5.01MB, and crop boundaries will test top-left zero coordinates, maximum allowed width and height within image edges, and out-of-range values that exceed image dimensions or use negative offsets. Additional cases will check minimum crop dimensions if enforced by product design and ensure integer parsing remains safe. A concrete boundary test case will upload a 5.00MB WebP with crop values aligned to the image’s maximal legal rectangle, expecting successful processing, while a 5.01MB counterpart or crop rectangle extending one pixel beyond the source edge must be rejected. This confirms precision at the acceptance perimeter and prevents silent off-by-one defects.
+Authentication/Authorization testing focuses on the freshness, presence, and validity of the browser session token and on the guarantee that no unauthorized path can modify avatar content. Execution will be performed in Dev, QA, and UAT with controlled session issuance, token expiry simulation, clock-skew injection, and refresh race orchestration. The environment requires cookie editing capability, server clocks or mock identity responses adjustable within safe test constraints, and gateway logs that record principal resolution without exposing secrets. A concrete test case creates a token that expires within seconds, opens the avatar edit screen, waits until the token enters near-expiry state, and then submits an upload to determine whether the gateway correctly rejects stale authorization while the UI transitions the upload control back to hidden or disabled. Additional tests validate that users without valid sessions cannot render or invoke the upload endpoint and that direct-to-storage URLs fail due to IAM and network policy controls. This test type directly addresses upstream concerns around fresh/unexpired token verification and gateway bypass risk.
 
-Security testing will verify that the avatar pipeline resists unauthorized access, malicious payload abuse, spoofed content, and cache consistency issues that can expose stale or contaminated assets. Execution will span Dev for secure coding validation, QA for integrated security behavior, and Pre-Prod for release-hardening exercises with representative authentication and edge delivery settings. Test design will include 401 enforcement for missing and expired tokens, role validation if profile ownership restrictions exist, malware detection pass/fail behavior, deep signature validation of JPEG/WebP payloads, header tampering, replay attempts, anti-automation throttling observations, and validation that CDN invalidation never exposes unauthorized object paths. Crop-specific security tests will ensure coordinates cannot trigger path traversal, deserialization abuse, or server-side image processor exceptions. A concrete security test case will submit a malware-flagged sample wrapped in a seemingly valid JPEG container using a fresh session; the expected result is inline scan failure, immediate transaction termination, no object persistence, security logging with correlation ID, and no public URL generation. This testing type is essential because the feature writes user-supplied binary content into a globally distributed retrieval model.
+Input Validation testing covers file size boundaries, MIME restrictions, magic-number enforcement, crop coordinate sanity, and malformed payload structure handling. The suite will run in Dev and QA first, then in Pre-Prod for production-like validator behavior. Environment configuration includes a curated binary corpus containing exact 5.00MB and 5.01MB files, valid JPEG and WebP samples, unsupported PNG/SVG/GIF samples, extension-spoofed executables, truncated binaries, and crop payload permutations with negative coordinates, extreme aspect ratios, and out-of-bounds dimensions. A concrete test case uploads a file measuring exactly 5,242,880 bytes with a valid WebP header and valid crop coordinates, asserting acceptance, then repeats with 5,253,361 bytes to confirm gateway-level rejection before malware scan invocation. Additional checks verify that a text file renamed to .webp fails header validation regardless of declared content type. This test type is central to security and data-quality assurance because weak input validation would permit both functional inconsistency and malicious content insertion.
 
-Integration testing will verify interactions between the browser client, API Gateway, auth/session evaluation, malware scanner, header validation logic, crop service, object storage, profile metadata service, CDN purge mechanism, and reactive UI update path. These tests will run primarily in QA, UAT, and Pre-Prod where dependent services are available with realistic credentials and routing. Execution will use trace correlation IDs to prove the required sequence gateway receive -> malware scan -> header validation -> crop validation -> storage commit -> CDN invalidation -> UI sync, and assertions will fail if any downstream event occurs after an upstream rejection. Integration coverage will include successful and unsuccessful uploads, storage namespace verification, purge call verification, and avatar refresh consistency across two or more active sessions. A concrete integration test case will upload a valid JPEG while two browser sessions for the same user remain open; after storage and purge completion, both the profile page and global header in each session must render the new avatar without full reload, while distributed logs confirm only one canonical object update was committed.
+Security testing evaluates malicious upload resistance, route hardening, access control integrity, secret-safe logging, and the correctness of synchronous malware inspection. It will run in Dev with safe scanner mocks, in QA with integrated scanning, and in Pre-Prod for release-readiness evidence. The environment must contain test malware signatures approved for nonproduction use, storage policies that prevent public writes, and observability into gateway, scanner, and object-store audit logs. A concrete case submits an EICAR-like safe malware test file disguised as a JPEG, verifies that the gateway and validator accept transport-level metadata but the scanner blocks persistence, then confirms that the bucket contains no new object, the purge service is not called, and a sanitized security event is logged with a correlation ID. Additional probes attempt path tampering, unsupported methods, and header manipulation. This test type ensures the architecture’s promise of inline inspection is actually enforced rather than assumed.
 
-Performance testing will evaluate whether the complete transaction meets the 2.0-second SLA under standard 4G network shaping, paying special attention to the cumulative effect of synchronous malware scanning and CDN purge propagation. These tests will run in QA with network shaping enabled and in Pre-Prod with production-like infrastructure sizing, object storage latency, and CDN behavior. The environment will require distributed tracing, browser performance timing capture, and synthetic datasets for repeated statistically meaningful runs. Measurements will be decomposed into client upload transfer, gateway processing, scanner duration, header validation, crop transformation, storage commit, purge acknowledgment, and UI repaint timing. A concrete performance test case will execute 100 sequential avatar uploads of valid sub-5MB files over a 4G profile, with the acceptance threshold set so p95 total completion remains at or below 2.0 seconds and no individual subsystem consistently exceeds its allocated latency budget. The output will identify whether scanner throughput, bucket write latency, or edge cache propagation is the dominant constraint.
+Integration testing validates the contract boundaries among UI, API Gateway, avatar ingestion service, malware scanner, storage bucket, CDN purge mechanism, and client-side state refresh components. Execution will occur in QA and Pre-Prod with all primary dependencies integrated and trace IDs propagated end-to-end. The environment must provide request/response captures, service tracing, bucket read access for verification, and purge listener or edge telemetry. A concrete integration test starts with a valid session in one browser, uploads a compliant JPEG with crop coordinates, traces the request through the gateway route, confirms the scanner callback returns pass, verifies the object is stored under the correct avatar folder, checks a purge message or API call was emitted, and observes a second active browser session rendering the updated avatar through DOM mutation. Integration tests emphasize ordering and interface compatibility; even if each component passes unit tests, release risk remains high if sequence or contract mismatches occur in the live chain.
 
-Compatibility of asynchronous UI state propagation testing will validate the dynamic client behavior that refreshes avatar imagery across active views and header bars without invoking a full browser reload, which is a central visible acceptance criterion. Execution will occur in QA, UAT, and Pre-Prod using at least two concurrent sessions, browser instrumentation hooks, and event listeners capable of detecting document reload, component remount patterns, stale cache fetches, and delayed state reconciliation. This test type will confirm compatibility across supported browsers and reactive rendering states, especially where image caching, service worker behavior, or stale GraphQL/REST profile data can delay visual convergence. A concrete test case will upload and crop a new avatar in one session while monitoring a second active session on a different browser instance; the expected outcome is that all rendered avatar components swap to the new version via state updates or fresh asset URL references, no hard page navigation occurs, and old edge-cached assets are no longer served after the invalidation event.
+End-to-End testing reproduces the full user journey under realistic runtime conditions, including network throttling, multi-session observation, and externally visible content retrieval. It will run in QA, UAT, and Pre-Prod using production-like CDN and storage topology where available. The environment must support 4G throttling profiles, at least two simultaneous authenticated sessions, profile and header UI surfaces, and public URL fetches through the CDN. A concrete E2E case logs in as the test user on two browsers, uploads a valid 4.8MB JPEG from browser A, applies a crop, waits for the success indication, and then verifies within the SLA threshold that browser B updates the avatar in profile and header components without full reload and that a fresh CDN GET returns the new resource version. This test type is the closest approximation to customer experience and is required to validate acceptance criterion AC-05 around grid synchronicity.
+
+Performance testing measures end-to-end latency from upload initiation through scanner completion, storage persistence, CDN invalidation, edge availability, and browser render completion under standard 4G restrictions. Execution will occur in QA and Pre-Prod with calibrated throttling, synchronized clocks, and timing harnesses that can report average, median, and p95 latencies. The environment requires browser performance marks, gateway timing logs, service trace spans, storage completion timestamps, and CDN edge fetch probes. A concrete test case repeatedly uploads a 4.7MB WebP file 50 times under controlled 4G conditions, capturing time-to-first-byte response, scan duration, storage commit duration, purge initiation, first cache miss serving the new object, and final DOM update completion. Success criteria include compliance with the 2.0 second SLA for defined percentile thresholds and no material degradation when multi-session propagation is observed. This directly addresses an upstream gap in the original plan, which lacked a rigorous percentile-based measurement model.
+
+Compatibility of asynchronous UI state propagation testing validates that avatar updates propagate consistently across components, browser tabs, and session observers using state-store events or dynamic DOM mutation rather than full-page navigation. This testing type is executed in QA, UAT, and Pre-Prod across supported browsers and application shells. The environment requires DOM mutation observers, navigation event hooks, local/session storage observation if used, and component-level selectors for profile cards and header avatars. A concrete test case uploads a compliant avatar in one tab and monitors a second tab and a profile directory view for DOM changes, ensuring image source URLs or cache-busted asset references update consistently while window.location remains unchanged and no beforeunload/load navigation sequence occurs. This type is important because the acceptance criteria explicitly require seamless updates without reload, making browser-state propagation a first-class quality requirement rather than a cosmetic concern.
+
+Audit Logging Validation ensures that every critical action and rejection path in the upload pipeline is recorded with sufficient fidelity for security review, defect analysis, and operational triage. Execution occurs in QA and Pre-Prod where centralized log aggregation exists. The environment must include searchable logs for gateway requests, authorization outcomes, validation failures, malware verdicts, storage writes, CDN purge initiation, and UI or API correlation IDs. A concrete test case uploads an unsupported file type with a valid token and verifies that the logs capture request receipt, route identification, validation rejection reason, user identifier or principal alias, timestamp, and correlation ID without leaking raw tokens or sensitive payload content. This testing type strengthens forensic readiness and reduces mean time to resolution when incidents occur.
+
+Guardrail/Circuit-Breaker Verification tests how the system behaves when dependent services degrade or fail, ensuring that safety controls preserve integrity and do not permit partial or inconsistent states. This will execute primarily in Pre-Prod using fault injection tools or controlled mocks. The environment should be able to induce scanner timeouts, storage write failures, and purge API throttling while preserving log visibility. A concrete test case forces the malware scanner dependency to exceed its timeout threshold after the gateway accepts a valid upload. The expected result is a safe failure response, no persisted object, no purge call, a circuit-breaker state change if implemented, and a user-facing error consistent with retry guidance. This test type verifies that dependency instability does not silently compromise security or consistency.
+
+Resilience/Fault Injection Testing expands on guardrails by validating recoverability, retry policies, idempotency, and absence of orphaned side effects during intermittent infrastructure issues. Execution is concentrated in Pre-Prod with service mesh or proxy-based failure simulation. The environment must support injected packet loss, temporary DNS failures, CDN purge endpoint slowdowns, and storage latency spikes while preserving correlation traces. A concrete example test submits a valid JPEG upload while introducing a transient failure between storage completion and purge initiation. The system should either retry purge deterministically or surface a controlled failure state; it must not report success to the user while leaving stale content indefinitely cached. This test type is essential for enterprise readiness because distributed systems fail in partial ways more often than in complete outages.
 
 ### 4.2 Requirement Traceability Matrix
-<Describe how requirements / user stories will be mapped and traced dynamically with test cases.>
 
-Req ID | Requirement / Acceptance Criteria | Test Design Technique | Test Level | Planned Coverage | Automation Status
----|---|---|---|---|---
-AC-01 | UI hidden/disabled without fresh auth token and gateway returns 401 for unauthorized requests | State Transition + Decision Table | Component/UI, API | Positive/Negative | Automated
-AC-02 | 5.00MB accepted and 5.01MB rejected | Boundary Value Analysis | API, E2E | Positive/Negative | Automated
-AC-03 | JPEG/WebP only; magic-number validation required | Equivalence Partitioning + Error Guessing | API, Security, Integration | Positive/Negative | Automated
-AC-04 | End-to-end completion within 2.0 seconds over 4G | Latency Budget Decomposition | Performance, E2E | SLA | Automated
-AC-05 | Avatar sync across active views without full reload | Workflow Verification + DOM State Validation | UI, E2E | Positive | Automated
-CR-01 | Server-side crop parameter validation and persistence of crop output | Boundary + Negative + Security | API, Integration, E2E | Positive/Negative | Automated
+Requirements and user story acceptance criteria will be mapped to test assets in Jira Xray or equivalent test management tooling, with bi-directional traceability linking Issue AD-488, acceptance criteria AC-01 through AC-05, reviewer gap items, automation suites, manual exploratory charters, and defect records. Each requirement receives a unique trace ID, for example AD488-REQ-AUTH-01 for authentication gating, AD488-REQ-SIZE-02 for 5MB boundary handling, and AD488-REQ-CDN-05 for cache invalidation and edge propagation. Trace status will be updated automatically from automation execution results where possible and manually from exploratory or UAT evidence where automation is not feasible. Entry into UAT and release sign-off require zero untraced mandatory requirements.
 
 ### 4.3 Test Management
-<Define the operational test management procedures and execution lifecycle patterns.>
 
-The test management process will be executed through Jira for planning, Xray or an equivalent Jira-integrated test management layer for test case organization, GitHub for versioned automation assets, and CI telemetry feeds for objective execution evidence. Work items will be linked from Epic to Story to Test to Defect so traceability is preserved between business intent, executable coverage, and discovered failures. The Jira workflow for this release will follow a controlled lifecycle: Backlog -> Ready for QA Strategy -> Test Design In Progress -> Automation In Progress -> Ready for Execution -> In Execution -> Defect Triage -> Ready for Exit Review -> Closed. Defects raised from execution will follow a dedicated path: Open -> Triaged -> In Progress -> Fixed -> Ready for Retest -> Retest Passed or Reopened -> Closed. Each status transition will require mandatory fields including environment, build number, correlation ID, affected component, reproducibility classification, and evidence attachments such as screenshots, logs, trace IDs, and storage object references where appropriate.
+Test management for AD-488 will be governed through Jira with an integrated test repository, execution board, and defect workflow aligned to release risk. The lifecycle begins with requirement decomposition into test conditions, creation of manual and automated test cases, assignment of environments and owners, and scheduled execution by phase. All tests will be tagged with labels such as AD-488, avatar-upload, gateway, malware-scan, cdn-invalidation, crop-validation, and sla-4g so that status reporting can be generated by scope slice or risk area. Execution evidence must include logs, screenshots, trace IDs, timing captures, and storage or CDN verification artifacts where applicable.
 
-During execution, every failed test result must be linked to either a confirmed defect, an environmental blocker, or an approved test data issue. Pass/fail recording criteria will be strict: a test passes only if all expected technical checkpoints and user-visible behaviors succeed, including non-functional assertions where applicable. For the avatar flow, this means a success test cannot be marked passed unless authentication is valid, scanner and signature checks complete, storage occurs in the correct namespace, purge is emitted, and UI refresh occurs without a full reload. Likewise, a negative test passes only when the expected rejection occurs at the intended control point with correct response contracts and no forbidden downstream side effects. Result evidence will be stored per execution cycle with immutable links to CI artifacts and log bundles.
+The exact Jira workflow for defects will follow a controlled state model: Open -> Triage -> In Analysis -> In Progress -> In Review -> Ready for QA -> Retest -> Verified -> Closed, with alternate transitions to Deferred, Duplicate, Cannot Reproduce, and Rejected only after triage approval. When a test fails, the tester creates a defect linked to the failing test execution, relevant requirement IDs, the impacted environment, and the build number. During Triage, the QA Lead, Engineering Lead, Product Owner, and Security representative for scanner-related defects assess severity, reproducibility, blast radius, and release impact. Defects involving authentication bypass, malware scan ordering, storage before validation, or stale CDN propagation beyond SLA default automatically qualify for expedited review.
 
-Jira workflow governance will include daily QA standups, three-times-weekly defect triage during active execution, and release-candidate exit reviews before promotion to Pre-Prod and production readiness approval. Example Jira JQL queries required for leakage and readiness tracking include: project = AD AND issuetype = Bug AND labels = avatar AND status not in (Closed, Done) ORDER BY priority DESC, created DESC; project = AD AND issuetype = Bug AND labels = avatar AND priority in (Highest, High) AND status in (Open, Triaged, "In Progress", Reopened); project = AD AND issuetype = Bug AND labels = avatar AND environment = Production AND created >= startOfMonth(); project = AD AND issuetype = Bug AND labels = avatar AND status = Closed AND resolution = Unresolved; and project = AD AND issuetype = Bug AND labels = avatar AND created >= releaseStart(-14d) AND affectedVersion = "Release V1.0". A leakage-focused query to compare escaped defects after signoff can be represented as: project = AD AND issuetype = Bug AND labels = avatar AND environment = Production AND created > "2026-09-21" AND fixVersion = "Release V1.0".
+Defect leakage will be monitored using Jira dashboards and JQL queries that identify escaped issues and weakly controlled areas. Example JQL for reopened defects in this scope: project = AD AND labels = avatar-upload AND status CHANGED TO Reopened AFTER startOfWeek(). Example JQL for defects found after sign-off candidate build creation: project = AD AND labels in (avatar-upload,gateway,cdn-invalidation) AND created >= "2026-12-01" AND fixVersion = "Release V1.0". Example JQL for production leakage candidates: project = AD AND environment = Prod AND labels = avatar-upload. Example JQL for scanner or validation incidents trending high severity: project = AD AND labels in (malware-scan,input-validation) AND priority in (Highest,High) AND status not in (Closed,Rejected). Example JQL for defects older than SLA: project = AD AND labels = AD-488 AND status not in (Closed,Verified,Rejected) AND created <= -3d.
 
-The defect leakage model will compare pre-release discovered defects versus post-release incidents by severity, component, and origin phase. Metrics will include defect removal efficiency, reopen rate, escaped defect density, average time to triage, average time to resolution, and SLA attainment. The test manager will review trends each week to identify whether leakage is concentrated in auth gating, scanner integration, object storage routing, crop validation, or CDN/UI propagation. Where leakage risk rises, additional targeted regression packs and feature toggled hardening tests will be scheduled. This management model supports objective release decisions rather than subjective confidence statements.
+The test management model also defines evidence completeness rules. A failed test cannot be recorded as a defect unless the ticket contains reproducible steps, expected versus actual results, environment, build, trace or correlation ID, relevant payload details sanitized of secrets, and at least one supporting artifact such as HAR capture, screenshot, log excerpt, or object-store verification result. Pass/fail decisions for automated suites are fed into Jira by CI/CD integration, while manual results are entered by named testers during scheduled execution windows. Daily triage reviews will inspect open severity 1 and severity 2 defects, aging severity 3 issues, and any defect linked to the six upstream reviewer gaps.
+
+Defect prioritization is driven by user impact and architectural control failure rather than UI annoyance alone. For example, a scenario where an expired token still renders the upload control but the backend blocks submission may be classified as Sev 3 functional/security-hardening defect, whereas a route allowing uploads to bypass the gateway is an immediate Sev 1 due to policy circumvention. A malware-positive file being written to storage is also Sev 1. A stale avatar persisting in one edge region for several minutes despite a success response may be Sev 2 because it breaks consistency and acceptance criterion AC-05 while not necessarily exposing security compromise. Crop coordinate rounding issues that minimally alter the rendered image without violating bounds may fall to Sev 4 unless they produce corruption or crash conditions.
+
+Test execution status will be reviewed in daily stand-ups and formal weekly quality councils. Required reporting includes tests planned, tests executed, pass rate, blocked count, defect density by component, defect aging, defect leakage indicators, requirement coverage percentage, automation stability, and SLA conformance trend. Entry criteria for formal system testing include approved requirements, available lower-environment integrations, curated test data, and observability readiness. Exit criteria for release recommendation include 100% execution of critical and high-priority tests, closure or approved mitigation for all Sev 1 and Sev 2 defects, no unresolved security-critical defects, and demonstrated compliance with the 2.0 second SLA in the agreed percentile range.
+
+#### 4.3.1 Defect Severity and SLA
+
+| Severity | Definition | Example for AD-488 | Response SLA | Resolution SLA |
+|---|---|---|---|---|
+| Sev 1 | Critical production-blocking or security-compromising failure | Gateway bypass, malware-positive file persisted, unauthorized upload succeeds | 15 minutes | 4 hours |
+| Sev 2 | Major feature or control failure with high user/business impact | CDN invalidation fails causing stale avatar beyond SLA, valid uploads rejected broadly | 30 minutes | 1 business day |
+| Sev 3 | Moderate issue with workaround or limited scope impact | Upload control visibility inconsistent for near-expiry token, logging field missing | 4 business hours | 3 business days |
+| Sev 4 | Minor issue, cosmetic behavior, low operational impact | Non-blocking crop preview text mismatch or minor formatting inconsistency in banner | 1 business day | 5 business days |
 
 #### 4.3.2 Test Repositories
-Automation source code will be stored in the GitHub repository AscZoro/test-strategy for strategy assets and the associated quality engineering repositories for executable suites. Repository administration is owned by the Quality Engineering team with branch protection, pull request review, and signed commit policies where available. Manual test cases and execution records will be maintained in Jira-integrated test management tooling. Tracking updates are maintained through linked issue keys, CI pipeline annotations, and release labels to ensure every strategy objective maps to a discoverable asset.
+The test repository of record will be the GitHub repository containing automation code, mock payloads, environment configuration templates, and generated evidence references, with Jira/Xray acting as the execution and traceability layer. Repository ownership sits jointly with QA Engineering and the DevOps platform owner. Branch protections require reviewed pull requests for automation changes affecting release-gating suites. Test data fixtures such as valid JPEG/WebP files, spoofed binaries, and safe malware signatures will be stored in controlled nonpublic paths with checksum verification to prevent drift.
 
 #### 4.3.3 Recording Pass/Fail Results
-A test case will be marked Pass only when all expected assertions succeed in the designated environment and all dependent observability evidence confirms the intended path without contradictory signals. A test case will be marked Fail when any functional, security, integration, performance, or UX assertion deviates from the expected result, or when a prohibited side effect such as unauthorized storage write or full page reload is observed. A Blocked result may be used only for verified environment outages, unavailable dependencies, or governance pauses such as Human-in-the-Loop Gate 2 approval hold.
+A test is marked Pass only when all expected assertions succeed and required artifacts confirm no hidden side effects, including storage non-creation on failed paths and CDN update on successful paths where applicable. A test is marked Fail when any mandatory assertion, sequencing check, or evidence requirement is unmet. Tests with environment instability or dependency outages outside the scope of the scenario are marked Blocked and require issue linkage. For automation, flaky rerun behavior must be documented and cannot be used to suppress genuine defects without root-cause analysis.
 
-#### 4.3.4 Defect SLA Matrix
-Severity | Definition | Triage SLA | Fix Target | Retest SLA
----|---|---|---|---
-Sev 1 | Production-stopping or critical security/compliance failure affecting avatar mutation or exposing unsafe content | 15 minutes | 4 hours or emergency rollback | 1 hour after fix
-Sev 2 | Major functional failure with no acceptable workaround, including SLA breach across core flow | 30 minutes | 1 business day | 4 hours after fix
-Sev 3 | Moderate issue with workaround, localized propagation defect, or non-critical integration break | 4 business hours | 3 business days | 1 business day after fix
-Sev 4 | Minor cosmetic, low-impact logging, or documentation issue | 1 business day | Next planned sprint/release | 2 business days after fix
+### 4.4 Test Automation
 
-### 4.4 Automation Strategy
-Automation will be implemented using Playwright for browser and multi-session UI validation, PyTest for API, integration, contract, and security assertions, and optional locust/k6 style load tools for SLA-focused performance probing if approved in the target delivery pipeline. Playwright is selected because it can detect page reload events, inspect DOM mutation timing, manage multiple browser contexts, intercept network calls, and validate real-time avatar refresh across active views. PyTest is selected for its fixture model, parametrization strength, boundary-data generation, and compatibility with service-level assertions around auth, gateway rejection, scanner outcomes, crop validation responses, storage verification hooks, and CDN purge API confirmations. Evidence capture will be centralized through CI artifacts, Playwright traces, screenshots, video where necessary, JUnit XML outputs, and structured JSON logs for API responses and trace correlation IDs.
+Automation will be the primary delivery mechanism for repeatable regression, gateway validation, and end-to-end synchronization checks. UI automation will use Playwright for browser control, DOM mutation observation, session-cookie injection, and network interception. API and service validation will use PyTest with requests/httpx, schema assertions, and trace-aware integration checks. Performance probes may use Playwright timing hooks, custom Python measurement scripts, and optionally k6 or Locust for targeted throughput experiments. Security-focused validation of file signatures and payload mutation will use Python fixture generators. Automation design follows the pyramid principle with the bulk of deterministic checks at API/service level and a curated but strong set of E2E flows for business-critical behavior.
 
-The automation design will separate concerns into layers. UI suites will validate rendering, interaction, session-state gating, and asynchronous refresh. API suites will validate request/response contracts, 401 handling, size boundaries, MIME spoofing rejection, and crop payload validation. Integration suites will assert storage side effects, cache purge calls, and sequence ordering using observability queries or mocks. Performance automation will run tagged scenarios against shaped network conditions with timing collectors. The framework will use reusable fixtures for token states, file payload variants, malware-positive indicators, crop rectangles, and multi-browser session orchestration. Environment variables will manage gateway base URLs, bucket namespaces, CDN observation endpoints, and feature flags without hardcoding deployment-specific values.
+The CI/CD pipeline will integrate automation in stages: lint and static checks, unit and configuration tests, API validation, UI smoke tests, integration suites, and scheduled performance/security regression jobs. Branch pull requests trigger fast feedback suites against mocked dependencies in Dev. Merges to release branches trigger expanded QA deployments, Playwright E2E suites, PyTest integration packs, and artifact publication to Jira-linked dashboards. Nightly runs execute nonfunctional timing baselines, larger negative matrices, and resilience smoke scenarios. The automation stack will also post traceable pass/fail summaries into the test management system, enabling rapid release-go/no-go decisions.
 
-### 4.6 Test Environments
-Test Type | Data Source | Environment | Data Type | Data Volume | Comments
----|---|---|---|---|---
-Functional / Integration | Curated avatar test pack | QA | JPEG/WebP valid and invalid binaries | Medium | Includes exact-boundary files and crop metadata
-Security | Controlled malicious sample set or deterministic mock | QA / Pre-Prod | Malware-positive and spoofed files | Low | Must follow enterprise safe-handling policy
-Performance | Synthetic generated assets | QA / Pre-Prod | Repeated valid upload files | High | Used for SLA and percentile timing runs
-UI Sync | Session fixtures and live browser contexts | QA / UAT | Multi-session state data | Medium | Confirms no reload and active-view propagation
+Mock GitHub Actions YAML snippet:
 
-<Provide hardware, software, and configuration requirements for each target runtime layout.>
-
-The Dev environment will host mocked or stubbed versions of malware scanning and CDN invalidation to allow rapid validation of contracts, boundary logic, and crop payload rules. QA will mirror the authorized cloud ecosystem with an API Gateway test endpoint, controllable browser cookie/session states, integrated malware scanning or deterministic pass/fail service, file header validation service, cloud bucket test namespace, CDN invalidation observation layer, network shaping at 4G profile, and browser hooks for page reload detection. UAT will enable business-signoff journeys with realistic auth flows and visible avatar propagation while limiting invasive fault injection. Pre-Prod will be production-like in routing, storage, observability, purge pathways, and release pipeline controls, supporting final performance certification and deployment rehearsal.
-
-Minimum environment requirements include HTTPS termination at the gateway, trace correlation propagation across all services, accessible logs for scan, validation, storage, and purge actions, object storage read-after-write observability, and at least two active browser sessions for the same user identity. Test data must include valid JPEG under 5MB, valid JPEG at 5.00MB, oversized JPEG above 5.01MB, valid WebP under 5MB, spoofed text and script files renamed with supported extensions, malformed/truncated images, malware-flagged sample files or safe deterministic equivalents, missing token sessions, expired token sessions, fresh valid token sessions, and legal/illegal crop coordinate datasets.
-
-### 4.7 Defect Management
-Defect management for AD-488 will operate as a release-control mechanism rather than a passive record of failures. Every defect must capture origin test case, environment, build, browser, auth state, file specimen, crop metadata, trace ID, storage key if any, and purge event identifiers. Triage will classify each issue by user impact, exploitability, recoverability, and breadth of affected surfaces. The triage board will explicitly separate true product defects from test script issues, environment failures, and data-set corruption. No defect can be closed as non-reproducible without rerun evidence and instrumentation review because distributed propagation issues often exhibit timing-sensitive behavior.
-
-The Jira defect workflow is mandatory and mirrors the test management lifecycle with tighter entry controls. Defects are created in Open, reviewed in Triaged with severity and owner assignment, moved to In Progress only when reproduction and root-cause work begins, promoted to Fixed only after merged code and deployed build confirmation, and then moved to Ready for Retest. QA retest can produce Retest Passed or Reopened depending on whether all original assertions and relevant regression checks succeed. Reopened defects retain original keys and accumulate evidence to prevent fragmentation of incident history. For leakage analysis, the quality team will use JQL such as: project = AD AND issuetype = Bug AND labels = avatar AND status = Reopened; project = AD AND issuetype = Bug AND labels = avatar AND priority = Highest AND updated >= -7d; and project = AD AND issuetype = Bug AND labels = avatar AND environment = Production AND created > releaseDate().
-
-Defect communication will escalate Sev 1 and Sev 2 issues immediately to engineering, product, release management, and security when applicable. Exit criteria cannot be met while any open Sev 1 or Sev 2 defect exists for the in-scope workflow unless a formally approved risk waiver is documented by the release authority. Trend reviews will inspect whether issues cluster around session handling, gateway policy drift, scanner false positives, object storage pathing, crop math, or edge purge inconsistency. When clustering occurs, the response will include focused exploratory testing, additional automation tags, and release readiness re-evaluation.
-
-### 4.8 Reporting and Governance
-#### 4.8.2 Maintaining Test Results
-<Indicate where and how long historical test execution logs are stored and tracked.>
-
-Historical test results will be stored in CI artifact retention systems, Jira/Xray execution history, and centralized observability indexes for a minimum of 13 months unless superseded by stricter enterprise retention policy. Playwright traces, screenshots, videos, and PyTest result XML files will be attached to pipeline runs and linked back to Jira issues where applicable. Storage keys and purge event identifiers used in evidence packs will be sanitized before broad distribution to preserve security and privacy controls.
-
-#### 4.8.5 Status Meetings
-Daily QA standups will occur during active implementation and execution windows, with defect triage meetings scheduled three times per week and release readiness reviews held at the end of each test cycle. A dedicated cross-functional incident review will be triggered automatically for any Sev 1 defect or repeated Sev 2 regression.
-
-### 4.9 Tools and CI/CD Integration
-The CI/CD pipeline will integrate GitHub Actions as the primary orchestration layer, Playwright for browser automation, PyTest for API/integration coverage, and artifact publication for evidence retention. Branch policies will require automated checks on pull request creation and before merge to protected release branches. The pipeline stages will include dependency installation, static configuration validation, secure secret injection, API suite execution, Playwright browser execution, result collation, and artifact upload. Performance-tagged jobs may execute on a schedule or promotion gate rather than every commit to control cost and noise. The CI pipeline must preserve correlation identifiers and environment metadata so failed runs can be mapped directly to Jira defects and observability traces.
-
-A representative GitHub Actions workflow is shown below and is intentionally long enough to illustrate enterprise orchestration detail.
-
-name: avatar-quality-pipeline
+name: avatar-upload-test-pipeline
 on:
   pull_request:
-    branches: [ "main", "INDEXING" ]
-  workflow_dispatch:
+    branches: [ "INDEXING", "main" ]
   push:
     branches: [ "INDEXING" ]
+  schedule:
+    - cron: "0 2 * * *"
 jobs:
-  api-and-ui-tests:
+  qa-validation:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
     env:
-      BASE_URL: ${{ secrets.BASE_URL }}
-      API_BASE_URL: ${{ secrets.API_BASE_URL }}
-      AUTH_COOKIE: ${{ secrets.AUTH_COOKIE }}
-      TEST_ENV: qa
+      PYTHON_VERSION: "3.11"
+      NODE_VERSION: "20"
+      BASE_URL: "https://qa.example.internal"
     steps:
       - name: Checkout
         uses: actions/checkout@v4
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
+          python-version: ${{ env.PYTHON_VERSION }}
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
-          node-version: '20'
+          node-version: ${{ env.NODE_VERSION }}
       - name: Install Python dependencies
         run: pip install -r requirements.txt
-      - name: Install Node dependencies
-        run: npm ci
-      - name: Install Playwright browsers
-        run: npx playwright install --with-deps
+      - name: Install Playwright dependencies
+        run: |
+          npm ci
+          npx playwright install --with-deps
       - name: Run PyTest API and integration suite
-        run: pytest tests/api tests/integration -m "not performance" --junitxml=artifacts/pytest-results.xml
-      - name: Run Playwright UI suite
-        run: npx playwright test --reporter=line,html --output=artifacts/playwright
-      - name: Upload PyTest results
+        run: pytest tests/api tests/integration -m "not perf" --junitxml=reports/pytest-results.xml
+      - name: Run Playwright UI and E2E suite
+        run: npx playwright test --reporter=line,junit
+      - name: Upload reports
         uses: actions/upload-artifact@v4
         with:
-          name: pytest-results
-          path: artifacts/pytest-results.xml
-      - name: Upload Playwright artifacts
-        uses: actions/upload-artifact@v4
-        with:
-          name: playwright-artifacts
-          path: artifacts/playwright
-      - name: Publish combined summary
-        run: python scripts/publish_summary.py
+          name: qa-test-reports
+          path: reports/
+      - name: Publish summary
+        run: python scripts/publish_test_summary.py
 
-Tooling selections for this release are Playwright, PyTest, GitHub Actions, Jira, Xray or equivalent Jira-integrated test management, centralized observability/tracing, secure secret storage, and optional k6 or Locust for performance expansions. These tools were chosen because they support multi-layer evidence, deterministic automation, direct CI integration, and actionable diagnostics for a distributed media-processing workflow.
+### 4.5 Test Data Requirements
+
+Test data will include authenticated user accounts with valid, expired, near-expiry, and missing token scenarios; image binaries spanning exact size boundaries; valid JPEG and WebP samples; unsupported format files; spoofed extensions; malformed headers; safe malware test signatures; and crop parameter sets covering nominal, boundary, and invalid coordinates. Test accounts must include at least one user visible in multiple profile contexts so cross-view synchronization can be observed. Data will be versioned, checksummed, and refreshed on a controlled schedule.
+
+#### Data Availability
+| Test Type | Data Source | Environment | Data Type | Data Volume | Comments |
+|---|---|---|---|---|---|
+| Functional / Integration Testing | Curated fixture repository and synthetic accounts | Dev, QA, Pre-Prod | Valid JPEG/WebP images, crop payloads | 50+ files | Includes nominal and boundary cases |
+| Security Testing | Controlled secure fixture vault | Dev, QA, Pre-Prod | Spoofed binaries, safe malware signatures, malformed headers | 30+ files | Access restricted to approved testers |
+| Performance Testing | Synthetic file generator and timed session dataset | QA, Pre-Prod | 4.5MB-5.0MB compliant assets and network profiles | 100+ iterations | Supports p95 latency measurement |
+| Audit Logging Validation | Log aggregator and trace datasets | QA, Pre-Prod | Correlation IDs, request/response metadata | Continuous | Sanitized to avoid secret leakage |
+| Resilience Testing | Fault injection scenarios and replay data | Pre-Prod | Retry, timeout, and dependency-failure payloads | 20+ scenarios | Used for partial failure validation |
+
+### 4.6 Test Environments
+
+The program requires a tiered environment model to validate increasing degrees of realism. Dev supports rapid feedback with controlled mocks for malware and CDN dependencies. QA provides integrated gateway, scanner, storage, and logging capabilities plus browser automation infrastructure. UAT offers business-user confirmation of profile visibility, workflow usability, and operational acceptability. Pre-Prod provides production-like topology for final evidence on routing, performance, resilience, and edge cache behavior. Production is reserved for tightly scoped smoke validation after release with non-destructive checks only.
+
+| Environment | Purpose | Key Configuration | Entry Criteria | Exit Criteria |
+|---|---|---|---|---|
+| Dev | Fast feedback and unit/configuration validation | Mock scanner, mock purge listener, synthetic auth | Build deployed, fixtures loaded | Core suites green, no blocking config errors |
+| QA | Integrated functional, security, and E2E testing | Live gateway, integrated scanner, storage bucket, central logs | Stable deploy and observability ready | Critical and high tests executed with acceptable pass rate |
+| UAT | Business acceptance and operational review | Production-like UI flows, controlled user accounts | QA exit met, user scripts approved | Stakeholder sign-off or documented actions |
+| Pre-Prod | Release readiness, performance, resilience | Production-like CDN path, fault injection, 4G throttling | QA/UAT major issues addressed | SLA demonstrated, residual risk accepted |
+| Prod | Post-release smoke testing | Restricted smoke scenarios only | Approved release deployment | Smoke checks complete, monitoring normal |
+
+### 4.7 Defect Management
+
+Defect management is an extension of test management but includes stricter release-risk controls and root-cause expectations. Every defect must be linked to a failed requirement, test case, or operational monitoring signal. Bugs affecting authentication gating, oversize rejection, file-signature validation, malware scan sequencing, storage commitment ordering, purge trigger integrity, or stale avatar propagation are considered control-plane defects and require engineering RCA before closure. The defect process emphasizes containment of defect leakage from lower environments to UAT, Pre-Prod, and Prod.
+
+Jira issue types will include Bug, Security Defect, Test Task, Risk, and Improvement. Workflow states are harmonized so metrics can be aggregated consistently. Security Defects created from malware or bypass findings must include affected control, exploitability statement, data classification, and whether the issue represents a policy failure or implementation bug. For leakage analysis, the team will review when the defect should have been caught, what automation or traceability gap allowed escape, and which regression guard must be added. This means every escaped issue generates both a fix task and a prevention action item.
+
+Additional Jira JQL queries used in weekly leakage reviews include: project = AD AND labels = AD-488 AND issuetype = Bug AND status changed FROM Verified TO Reopened; project = AD AND labels in (gateway,storage-bypass,cdn-invalidation) AND priority in (Highest,High) ORDER BY created DESC; project = AD AND fixVersion = "Release V1.0" AND resolution is EMPTY AND updated <= -2d; project = AD AND labels = crop-validation AND status not in (Closed,Rejected) ORDER BY priority DESC; and project = AD AND labels = sla-4g AND text ~ "p95". These queries allow the QA Director to detect hot spots in validation coverage and to isolate whether leakage is concentrated in performance, security, or integration controls.
+
+Defect review boards will run daily during active execution and twice daily during release hardening. Sev 1 and Sev 2 defects automatically page the designated release manager and QA lead. If a Sev 1 affects security or data integrity, the release enters a stop-ship state until mitigation is validated. Closure criteria require not only code fix verification but regression evidence against neighboring controls. For example, resolving a 5MB boundary defect must include proof that exact 5.00MB acceptance still works while 5.01MB rejects at the gateway and no bypass path exists. This rigorous retest approach reduces the chance of oscillating fixes and production leakage.
+
+### 4.8 Test Deliverables
+
+Deliverables include the approved test strategy, requirement traceability matrix, detailed test cases, automation code, curated test data packs, execution reports, defect dashboards, performance benchmark results, security validation reports, resilience/fault-injection results, UAT evidence, and final release recommendation memo. Each deliverable must be stored in an agreed system of record and linked back to Issue AD-488.
+
+### 4.9 Tools and Technologies
+
+The tooling stack is selected for pragmatic enterprise delivery rather than theoretical completeness. Playwright is recommended for browser and multi-session UI validation because it supports deterministic waits, network interception, screenshot/video capture, and cross-browser execution. PyTest is selected for API, service integration, file validation, and orchestration logic due to its fixture model, parameterization, and compatibility with Python-based binary manipulation libraries. Jira with Xray or Zephyr will manage traceability, execution, and defect linkage. GitHub Actions will orchestrate CI/CD. BrowserStack or a similar service may be used for browser/environment coverage if internal device labs are limited. k6 or Locust can supplement latency experiments. Centralized logging via ELK, Datadog, or Splunk is necessary for correlation-based observability.
+
+CI/CD integration requires gated stages that protect the release branch from regressions in gateway enforcement, scanner sequencing, and stale content propagation. Automation jobs will publish junit and HTML reports, attach evidence artifacts, and fail the pipeline on critical regressions. Secrets for nonproduction environments must be injected through the CI platform’s secret manager and never stored in repositories. Scheduled jobs should run nightly for regression and weekly for resilience/performance packs to balance cost and confidence. Where possible, the pipeline should annotate pull requests with impacted requirements and failed control areas.
+
+The same GitHub Actions structure defined in Section 4.4 will be operationalized with environment matrices, secret-scoped credentials, and post-processing hooks that push results into the test management platform. Future enhancements may include ephemeral environment provisioning for isolated gateway and storage testing, but those remain optional placeholders until architecture approval is granted. <Section Details>
 
 ## 5. Entry and Exit Criteria
-Entry criteria include approved scope and architecture, available QA environment aligned to the authorized cloud ecosystem, controllable auth fixtures, accessible malware scan and header validation hooks or mocks, curated test data pack, enabled observability traces, and Human-in-the-Loop Gate 2 approval. Exit criteria include 100% coverage of in-scope objectives, no open Sev 1 or Sev 2 defects, agreed disposition for Sev 3/4 defects, successful execution of critical path automation, demonstrated SLA evidence for the 2.0-second target under 4G constraints, verified crop behavior coverage, and signoff from QA, engineering, and release management.
+
+Entry criteria for each phase include approved scope and architecture, deployed build available in target environment, curated fixture data prepared, observability active, and no unresolved environment blockers preventing meaningful execution. Exit criteria include completion of planned test coverage by priority, documented results, closure or accepted mitigation of defects according to severity policy, achieved SLA evidence, and stakeholder sign-off for the applicable phase. If architectural approval remains pending, execution cannot advance beyond planning readiness.
 
 ## 6. Test Schedule / Milestone
-<Identify a high-level view of key implementation dates, script writing phases, and execution windows.>
 
-Milestone | Planned Date | Details
----|---|---
-Strategy Baselined | 2026-09-21 | Strategy approved and committed to version control
-Environment Readiness Review | 2026-09-23 | Validate gateway, scanning, storage, CDN, tracing, and auth fixtures
-Automation Authoring Complete | 2026-09-29 | Playwright and PyTest suites reach execution readiness
-QA Execution Cycle 1 | 2026-10-01 | Functional, negative, boundary, security, integration, crop tests
-Performance Certification Window | 2026-10-03 | 4G-shaped SLA validation and latency analysis
-UAT Support Window | 2026-10-06 | Business validation and active-view synchronization confirmation
-Pre-Prod Release Rehearsal | 2026-10-08 | Final regression, smoke, and deployment readiness checks
-Exit Review | 2026-10-09 | Final go/no-go quality recommendation
+A high-level schedule is as follows: Week 1 for strategy finalization, traceability setup, environment readiness, and fixture creation; Week 2 for unit/configuration and API validation; Week 3 for integrated functional, security, and crop validation; Week 4 for E2E, CDN propagation, and 4G SLA measurement; Week 5 for resilience/fault injection, UAT support, and defect closure; Week 6 for regression, release readiness review, and production smoke preparation. The exact calendar will be adjusted once the Human-in-the-Loop architectural approval artifact is received.
 
-## 7. Roles and Resource Estimate
-Role | Quantity | Duration | Responsibilities
----|---|---|---
-QA Lead / Test Manager | 1 | Full cycle | Governance, reporting, defect triage, exit recommendation
-Automation Engineer | 2 | Full cycle | Playwright and PyTest framework implementation and CI integration
-Performance Engineer | 1 | Part-time | SLA validation, 4G shaping, latency diagnostics
-Security Test Engineer | 1 | Part-time | Malware, spoofing, auth, and hardening validations
-Manual / Exploratory QA Engineer | 1 | Full cycle | Exploratory edge cases, UAT support, evidence review
-Dev Support Engineer | 1 | Part-time | Observability, environment support, defect turnaround
+## 7. Assumptions
 
-Estimated effort is approximately 6.5 person-weeks across planning, automation development, integration setup, execution, triage, and final reporting. Historical pipeline context indicates high integration complexity but contained feature breadth; therefore a focused cross-functional team is more efficient than a large generalist pool.
+- Architectural approval will be supplied before environment activation and downstream execution.
+- Dedicated API Gateway, malware scanning service, cloud storage bucket, and CDN purge telemetry are available in QA or Pre-Prod.
+- Test accounts with controllable session token states can be provisioned without violating security policy.
+- Safe malware signatures are authorized for use in nonproduction validation.
+- The application exposes sufficient selectors, logs, or traces to detect DOM updates and processing sequence.
+- The release team can access centralized logging and timing telemetry required for SLA proof.
+- Storage IAM and network controls are configurable to test direct-bypass rejection.
 
-## 8. Assumptions and Dependencies
-- Authorized cloud ecosystem components are available in QA and Pre-Prod.
-- Malware scanner provides deterministic pass/fail outcomes in lower environments.
-- Gateway logs and correlation IDs are accessible to QA.
-- CDN invalidation events are observable directly or through a trusted proxy signal.
-- Crop functionality is implemented server-side and exposed through an authenticated contract.
-- Browser support matrix is available from the product team.
-- Human-in-the-Loop Gate 2 approval is granted before large-scale execution.
+## 8. Dependencies
+
+Key dependencies include identity/session management services, API Gateway configuration deployment, malware scanning integration, cloud bucket availability, CDN purge API access, centralized logging, CI/CD runners, browser automation infrastructure, and approved test data storage. Any delay in these dependencies can block execution or reduce coverage fidelity.
 
 ## 9. Risk Mitigation
-Risk ID | Risk | Likelihood | Impact | Rating | Mitigation Owner
----|---|---|---|---|---
-R1 | Gateway authorization drift allows hidden UI bypass through direct API access | Medium | High | High | QA + Platform
-R2 | Malware scanner latency pushes total transaction beyond 2.0-second SLA | High | High | High | Platform + Performance
-R3 | Magic-number validation is incomplete and spoofed binaries are accepted | Medium | High | High | Security + Backend
-R4 | Crop parameter validation allows out-of-bounds processing or service exceptions | Medium | High | High | Backend + QA
-R5 | Object storage pathing writes to incorrect bucket namespace | Low | High | Medium | Backend + Cloud Ops
-R6 | CDN invalidation delay causes stale avatar display across edges | High | Medium | High | Platform + CDN Ops
-R7 | Reactive UI state does not update all active sessions without reload | Medium | Medium | Medium | Frontend + QA
-R8 | Exactly-one avatar cardinality is broken and duplicate events are processed | Low | Medium | Medium | Backend
-R9 | Observability gaps prevent proof of ordered execution and SLA attribution | Medium | High | High | SRE + QA
-R10 | Test environment policy blocks realistic malware and edge-cache validation | Medium | Medium | Medium | QA + Security + Ops
 
-R1 Root Cause: Gateway authorization drift can occur when UI-level hiding is implemented correctly but backend route policies evolve independently from application behavior. Token middleware may be attached at the web application tier but omitted, misconfigured, or partially bypassed in the upload route, especially when a dedicated API Gateway path is introduced for bandwidth management. This creates an inconsistency where legitimate users experience correct gating while attackers or curious users can still call the direct endpoint. The root cause often includes route misregistration, stale policy templates, or differences between QA and production gateway configuration.
+### Risk 1: Direct-to-storage bypass permits uploads outside the API Gateway
+Root Cause: Misconfigured bucket IAM, pre-signed URL exposure, or network rules may allow clients or internal services to write directly to storage without traversing gateway filtering, authentication enforcement, or malware inspection. This would undermine core architectural controls and invalidate the assumption that all uploads are policy-governed by a single ingress point. In distributed environments, such bypasses often emerge when storage integration is optimized for convenience and the enforcement model is not continuously tested against actual network paths.
 
-R1 Automated Prevention Strategy: Automated contract tests will execute on every deployment to assert that missing and expired token requests receive 401 responses before any scanner or storage service is invoked. Infrastructure policy-as-code checks should verify required auth middleware bindings on upload and crop routes. Synthetic probes in Pre-Prod and production-smoke contexts should continuously attempt unauthorized access with harmless payloads and alert on any non-401 response. Playwright plus PyTest suites will compare UI gating state against API behavior to catch divergence early.
+Automated Prevention Strategy: Implement infrastructure-as-code guardrails that deny public write access, restrict bucket actions to the ingestion service principal, and add automated compliance scans in CI/CD to verify bucket policies, endpoint exposure, and route restrictions. Add API and security automation that attempts direct storage writes on every release candidate, failing the pipeline if any unauthorized write succeeds. Correlate storage audit logs with gateway access logs to detect any orphan write lacking a preceding authorized gateway request.
 
-R1 Manual Remediation Steps: If drift is detected, release promotion must be halted immediately and gateway configuration diffed against the approved baseline. Platform engineering should restore mandatory auth interceptors, invalidate any potentially affected sessions if exposure is suspected, and review access logs for unauthorized attempts. QA will rerun the complete auth matrix including direct API bypass attempts before re-approving the release.
+Manual Remediation: Immediately revoke exposed write credentials or pre-signed URL generation paths, apply restrictive IAM policies, and purge any unauthorized objects identified during forensic review. Conduct a focused configuration audit of gateway, storage, and service accounts, then rerun bypass validation before resuming release. Update runbooks to require explicit sign-off on non-bypass evidence for all future media-ingestion releases.
 
-R2 Root Cause: Inline malware scanning is synchronous and therefore contributes directly to transaction duration. If scanner signature updates enlarge inspection time, if scan workers are underscaled, or if network transfer between the gateway and scanning service becomes variable, the end-to-end SLA may be breached even while the functional outcome remains correct. This risk is exacerbated under 4G-shaped ingress where the upload itself already consumes part of the latency budget.
+### Risk 2: Expired or near-expiry session tokens are accepted during upload race conditions
+Root Cause: Session freshness checks may occur at UI render time but not at upload submission time, or token-validation services may exhibit clock skew across components. As a result, users with near-expiry tokens may still invoke upload actions after the UI initially enabled the control, creating inconsistent authorization behavior between front-end and gateway enforcement.
 
-R2 Automated Prevention Strategy: Performance tests will run with distributed traces to segment scanner duration from upload transport and storage latency. Autoscaling thresholds, queue depth alerts, and per-file scan duration SLO alarms should be configured. CI and scheduled Pre-Prod performance jobs will fail if p95 or p99 scan durations exceed budget. Deterministic synthetic files of representative sizes will be used to measure scan regression after engine updates.
+Automated Prevention Strategy: Add deterministic token-age validation at the gateway and create automated tests that simulate near-expiry, refresh race, and clock-skew conditions using controlled mocks. Build monitoring rules that alert on uploads rejected after UI control display, as this may indicate a mismatch between client and gateway validation behavior. Ensure gateway and identity services use synchronized time sources and consistent token-validation libraries.
 
-R2 Manual Remediation Steps: If scan latency exceeds budget, the release team should pause promotion and review scanner throughput, recent signature package changes, CPU and memory allocation, and any network bottlenecks between gateway and scanner service. Temporary capacity increases or scan-node isolation may be required. If no safe remediation is available, product and security must decide whether to defer release rather than weaken inspection controls.
+Manual Remediation: If this issue appears, disable avatar modification temporarily for the affected environment, review auth-service time synchronization, and inspect logs for impacted user sessions. Patch client logic to revalidate token freshness before upload initiation if needed, but keep server enforcement authoritative. Retest valid, expired, near-expiry, and refresh-race scenarios across all supported browsers before removing the release hold.
 
-R3 Root Cause: Incomplete magic-number validation usually results from relying on filename extension, MIME header claims from the client, or shallow parser logic that checks only the first token without validating full container expectations. Spoofed or malformed files may then pass initial admission and reach storage, where they can create rendering failures or downstream security concerns.
+### Risk 3: Oversize payloads are rejected too late in the pipeline
+Root Cause: The system may accept and buffer payloads larger than 5MB through the gateway, only rejecting them in the application tier or validator service. This consumes unnecessary bandwidth and compute resources, can distort SLA performance, and breaks the architectural expectation that the gateway manages request filtering and bandwidth protection.
 
-R3 Automated Prevention Strategy: API automation will maintain a regression corpus of spoofed text files, scripts renamed as images, truncated JPEGs, malformed WebP containers, and mixed-signature binaries. Validation libraries should be covered by unit and integration tests that assert strict rejection on mismatch between extension, declared content type, and actual header bytes. Security scanning jobs will periodically replay the corpus against lower environments and alert on any unexpected acceptance.
+Automated Prevention Strategy: Configure explicit gateway body-size limits and add automated contract tests that submit exact 5.00MB, 5.01MB, and larger payloads while verifying the rejecting component through logs and traces. Pipeline checks should parse gateway configuration to ensure size limits are preserved across deployments. Monitoring should alert if downstream services receive requests exceeding allowed upload size.
 
-R3 Manual Remediation Steps: On detection, all recently uploaded avatar assets during the suspect window should be audited or quarantined according to security policy. Backend engineering must patch the parser to enforce stronger signature checks and possibly full decode validation. QA and security will jointly rerun the spoofing suite and confirm that no invalid objects remain publicly retrievable at the CDN layer.
+Manual Remediation: Update gateway configuration, redeploy policies, and verify with controlled boundary tests that oversize requests never reach the validator or scanner. Review historical logs for cost or latency impacts caused by oversize buffering. Communicate any user-facing error message changes to product and support teams if rejection semantics are adjusted.
 
-R4 Root Cause: Crop processing introduces numeric inputs that can be abused or mishandled through negative values, oversized dimensions, coordinate overflow, or requests that reference stale or unauthorized assets. If server-side image libraries are not wrapped with strict validation, malformed crop requests can trigger exceptions, excessive processing, or incorrect outputs that overwrite valid avatars.
+### Risk 4: Magic-number validation fails to detect extension spoofing
+Root Cause: Validation may rely too heavily on MIME headers or filename extensions, especially when integrated libraries silently trust client-declared content types. Attackers can exploit this by renaming malicious or unsupported files to .jpg or .webp, potentially bypassing superficial validation layers.
 
-R4 Automated Prevention Strategy: Parametrized API suites will test legal and illegal coordinate sets, aspect ratio policies, integer extremes, and ownership constraints. Guard clauses in the crop service must be unit tested, and fuzz-style negative inputs should run in QA to identify parser instability. Integration checks will ensure crop processing cannot occur before auth, signature validation, and malware pass completion where applicable.
+Automated Prevention Strategy: Maintain a regression corpus of spoofed and malformed binaries and run it automatically in API and service suites. Add validators that inspect signature bytes and fail closed when signatures are ambiguous or mismatched. Instrument logs to record declared versus detected type, enabling anomaly detection and dashboards for suspicious upload attempts.
 
-R4 Manual Remediation Steps: If crop validation fails in production-like testing, the crop endpoint should be feature-gated or disabled until validation hardening is deployed. Engineers must review stack traces, add bounds checking, and verify output dimensions and metadata persistence. QA will execute focused regression on upload-plus-crop flows and confirm that unauthorized or out-of-range requests are rejected without altering existing avatars.
+Manual Remediation: Review validation library configuration, increase strictness of signature parsing, and quarantine any suspicious files found in storage pending manual analysis. Retest all supported and unsupported file-type scenarios, including truncated and mixed-header samples. Coordinate with security engineering to update signatures and threat models if new spoofing patterns are identified.
 
-R5 Root Cause: Incorrect storage pathing can result from misconfigured bucket names, tenant prefixes, environment variables, or profile-to-object mapping logic. In distributed systems, a successful API response can mask incorrect namespace writes until propagation or cleanup failures expose the defect. Misrouting may also complicate purge targeting and create stale or orphaned artifacts.
+### Risk 5: Malware scanning completes after storage write due to sequencing defect
+Root Cause: An asynchronous implementation shortcut, callback misordering, or eventual consistency assumption may allow files to be persisted before malware verdict completion. Even if later quarantined, this violates the requirement for synchronous inline inspection and introduces an unacceptable window of exposure.
 
-R5 Automated Prevention Strategy: Integration tests will verify exact bucket namespace, folder conventions, object keys, metadata tags, and profile linkage after each successful upload. Deployment validation scripts should assert environment-specific storage variables and permissions before execution begins. Observability dashboards will flag writes to unexpected prefixes or environments.
+Automated Prevention Strategy: Enforce sequence assertions in integration and E2E automation by comparing timestamps and event order, failing the pipeline if storage events appear before scanner pass verdicts. Add contract tests to scanner integration ensuring synchronous blocking semantics. Monitor production-like environments for any object write lacking an immediately preceding pass verdict.
 
-R5 Manual Remediation Steps: If pathing defects are found, affected objects must be identified, relocated or deleted as appropriate, and profile metadata corrected. Cloud operations should review IAM permissions and deployment configurations to ensure environment isolation. QA will rerun storage and purge verification to confirm that corrected writes now target the approved namespace only.
+Manual Remediation: Halt release, disable upload capability if necessary, and inspect storage for potentially unscanned objects. Correct orchestration logic or transaction boundaries so persistence cannot occur before scanner completion. After fixing, execute targeted regression plus broader end-to-end retests to ensure no side effects remain.
 
-R6 Root Cause: CDN invalidation delays or partial purge failures can occur due to edge propagation lag, rate limits, stale TTL configurations, or versionless asset references that rely solely on invalidation. In such cases, storage may be correct but users continue seeing old avatars from edge caches, producing apparent data inconsistency across regions or sessions.
+### Risk 6: CDN invalidation event is triggered but stale edges still serve old avatars
+Root Cause: Purge APIs may acknowledge requests before all edge nodes invalidate cached content, or cache keys may not align with the object path actually fetched by clients. Browser caching headers, stale-while-revalidate settings, or regional propagation delays can produce inconsistent avatar visibility despite a nominal purge event.
 
-R6 Automated Prevention Strategy: Integration automation will validate both purge call issuance and post-purge retrieval behavior from representative edge points or simulated cache layers. Where possible, versioned asset URLs or cache-busting query strategies should supplement invalidation to reduce reliance on instant purge propagation. Monitoring should track purge API latency, error rates, and stale-hit ratios after avatar mutation events.
+Automated Prevention Strategy: Add edge-fetch probes from multiple regions or simulated points of presence, verify cache headers, and compare object version identifiers before and after upload. Include automated checks for cache-busting query strings or versioned asset references where relevant. Alert when purge completion is recorded but edge fetches still return stale ETags beyond the SLA window.
 
-R6 Manual Remediation Steps: If stale assets persist, CDN operations should inspect purge logs, edge TTL policies, and any failed regional invalidation batches. Emergency mitigation may include manual purge, temporary TTL reduction, or forcing versioned URL rollover. QA will conduct multi-region or multi-session checks to confirm that updated avatars are served consistently before signoff resumes.
+Manual Remediation: Force targeted purge or invalidate broader path patterns, inspect CDN cache-key configuration, and verify origin object metadata. If necessary, deploy a temporary cache-busting version strategy while root cause is corrected. Communicate the issue to operations and product stakeholders because user-visible inconsistency can generate support noise even without data loss.
 
-R7 Root Cause: Reactive UI synchronization defects usually stem from stale client-side caches, missed event subscriptions, delayed profile polling intervals, race conditions between storage completion and UI state refresh, or browser-specific image cache reuse. The result is that some components update while others remain stale until a manual reload.
+### Risk 7: Browser performs unintended client-side processing despite server-side-only design
+Root Cause: UI libraries, third-party crop widgets, or hidden browser canvas usage may compress or transform the image before upload, undermining the stated architecture and invalidating backend assumptions about raw binary handling. Such behavior can also skew file-size validation and crop fidelity.
 
-R7 Automated Prevention Strategy: Playwright multi-context tests will observe DOM updates across profile page, header bar, and secondary active sessions while explicitly asserting no page reload event occurred. Network interception and browser performance APIs will verify that fresh asset requests are made after mutation. Cross-browser regression runs will target caching differences that may affect image refresh semantics.
+Automated Prevention Strategy: Use browser instrumentation to detect calls to canvas APIs, blob transformations, and client-side image manipulation methods during upload workflows. Include bundle scanning or source review checks for unauthorized image-processing libraries. Add network-level assertions that uploaded binary checksums match the selected local fixture when no crop transformation is expected to alter binary pre-upload semantics.
 
-R7 Manual Remediation Steps: Frontend engineering should inspect state stores, subscription logic, image URL versioning, and service worker behavior if stale rendering is observed. Manual browser cache-cleared and cache-warm comparisons may be required to isolate the trigger. QA will rerun asynchronous propagation packs and collect HAR traces until all target surfaces update consistently without reload.
+Manual Remediation: Remove or disable offending client-side libraries, revalidate crop behavior through the approved server-side path, and rerun boundary and fidelity tests. Review front-end dependency governance to prevent reintroduction of unapproved image-processing components. Update architecture documentation and code owners to reflect this constraint explicitly.
 
-R8 Root Cause: The feature scope requires single-avatar transaction semantics, but duplicate submissions can occur through double clicks, retry storms, or backend event duplication. Without idempotent handling, multiple storage writes or conflicting metadata updates may occur, potentially causing inconsistent avatar states or redundant purge traffic.
+### Risk 8: Crop parameter validation permits out-of-bounds or malformed coordinates
+Root Cause: Server-side crop APIs may trust client-provided coordinates without sufficient bounds checking, allowing negative offsets, oversized dimensions, or impossible aspect ratios. This can produce corrupted output, service exceptions, or denial-of-service style resource amplification.
 
-R8 Automated Prevention Strategy: API and UI automation will simulate rapid repeated submissions and verify idempotency or safe de-duplication behavior. Backend tests should assert one canonical final object state and one effective profile update event per logical transaction. Monitoring can flag bursts of duplicate writes or repeated purge requests for the same user and timestamp.
+Automated Prevention Strategy: Build parameterized API tests that submit boundary and malformed crop payloads, ensuring validators reject invalid coordinates before processing. Add schema and semantic validation rules covering image dimensions, maximum crop area, and allowed aspect ratios. Monitor logs for repeated crop-processing exceptions, which may indicate probing or latent validation weaknesses.
 
-R8 Manual Remediation Steps: If duplicates are found, engineering should review request idempotency keys, UI submit-button locking, retry logic, and event consumer semantics. Cleanup may require deleting redundant objects and reconciling profile metadata to the latest valid image. QA will execute repeat-submission scenarios under load and network jitter before clearing the issue.
+Manual Remediation: Patch validation logic, purge any corrupted avatars generated by invalid crop requests, and restore affected user profiles from the last known good image if required. Coordinate with support if users were impacted by broken avatars. Add new regression tests for each discovered malformed coordinate pattern before re-enabling release progression.
 
-R9 Root Cause: Without correlation IDs, adequate logs, and timing data across gateway, scanner, validator, storage, and CDN layers, teams cannot prove ordered execution or determine why the SLA fails. This creates false confidence during testing and slows incident response when partial failures appear only as generic UI errors.
+### Risk 9: SLA measurement under 4G conditions is inaccurate or incomplete
+Root Cause: Teams often measure only backend response time or only browser completion, omitting CDN propagation or multi-session rendering. Without synchronized clocks and an agreed span definition, the organization may falsely declare SLA compliance while users still observe delays or stale content.
 
-R9 Automated Prevention Strategy: Environment readiness checks must fail if correlation IDs are not emitted and searchable across all required services. CI smoke runs will validate trace presence for successful and failed uploads. Dashboards and log queries will be prebuilt for the avatar flow so every test execution can be tied to observable backend events.
+Automated Prevention Strategy: Standardize the timing harness to start at upload submission and end at verified edge-served avatar display, capturing gateway, scanner, storage, purge, and render milestones. Produce average, p95, and worst-case metrics, and fail builds if thresholds regress materially. Version-control the network-throttling profile so comparisons remain stable across runs.
 
-R9 Manual Remediation Steps: If observability is insufficient, release readiness should be downgraded and SRE engaged to restore tracing, log retention, and service dashboards. QA will postpone SLA certification until trace completeness is verified. Once restored, failed scenarios should be re-executed to rebuild trustworthy evidence.
+Manual Remediation: Re-baseline measurements using synchronized clocks and a production-like path, then revise reports and release decisions if earlier claims were inaccurate. Optimize the slowest stage identified by traces, whether gateway buffering, scanner latency, storage write time, or CDN edge update lag. Re-run the full nonfunctional suite before approving release.
 
-R10 Root Cause: Security or operations policy sometimes restricts use of malware-positive files, direct edge cache inspection, or production-like invalidation in shared test environments. This can leave critical controls only partially exercised and encourage overreliance on mocks, reducing confidence in integrated behavior.
+### Risk 10: Logging and observability are insufficient for forensic triage
+Root Cause: Missing correlation IDs, inconsistent event timestamps, redacted-too-far logging, or absent scanner/storage/purge events can leave teams unable to diagnose failures quickly. In a flow spanning many systems, weak observability greatly increases mean time to resolution and masks defect leakage patterns.
 
-R10 Automated Prevention Strategy: Establish approved deterministic substitutes such as scanner verdict injection, sanitized safe malware simulators, and observable purge proxies. Mark tests clearly as integrated versus mocked and require at least one production-like rehearsal for each high-risk control. Governance checks should block exit if critical controls have only mock-based evidence.
+Automated Prevention Strategy: Enforce structured logging standards across gateway, services, storage callbacks, and purge calls; validate in CI that logs contain required fields such as correlationId, request path, auth verdict, validation verdict, scan verdict, storage key, and purge status. Add smoke tests that create known events and assert their discoverability in the centralized log platform.
 
-R10 Manual Remediation Steps: Where policy restrictions remain, QA, security, and operations must jointly negotiate a controlled validation window or dedicated isolated environment. Residual risk should be documented explicitly in release approval materials. Additional post-release monitoring should be activated if any control could not be fully exercised pre-release.
+Manual Remediation: Patch logging configurations, ensure timestamps are normalized, and restore missing dashboards or index mappings. Reconstruct incidents from available traces and create temporary enhanced logging if needed for release hardening. Make observability readiness a formal entry criterion for future testing phases so diagnostic blind spots are not accepted again.
 
-## 10. Approvals
-Role | Name | Status
----|---|---
-QA Lead | <Section Details> | Pending
-Engineering Lead | <Section Details> | Pending
-Product Owner | <Section Details> | Pending
-Release Manager | <Section Details> | Pending
-Security Representative | <Section Details> | Pending
+## 10. Resource and Effort Plan
 
-## 11. Candidate Additional Sections
-### 11.1 Definitions, Acronyms, and Abbreviations
-<Provide an alphabetical listing of all acronyms, technical abbreviations, and domain-specific terms.>
+Estimated resources for AD-488 are: 1 QA Lead, 2 QA Automation Engineers, 1 Security Test Engineer, 1 Performance Engineer shared at 30%, 1 DevOps Engineer shared at 20%, and 1 Product/UAT coordinator shared at 20% for approximately 5 to 6 weeks of active execution after architecture approval. Historical pipeline context suggests elevated effort due to the current confidence gap and the need for cross-layer evidence collection. Rough estimate: strategy and traceability 3 person-days, environment and fixtures 5 person-days, automation implementation/enhancement 12 person-days, manual exploratory and UAT support 6 person-days, performance and resilience execution 5 person-days, triage and reporting 4 person-days.
 
-- API: Application Programming Interface
-- CDN: Content Delivery Network
-- DOM: Document Object Model
-- E2E: End-to-End
-- JQL: Jira Query Language
-- SLA: Service Level Agreement
-- UAT: User Acceptance Testing
-- WebP: Modern image format developed by Google
+## 11. Communications and Reporting
+
+Daily status reports will summarize tests executed, blockers, defect severity trends, and risk posture. Weekly governance reports will include requirement coverage, automation stability, defect leakage indicators, SLA metrics, and recommendation status. Release decision meetings will use this strategy, the defect dashboard, and the residual risk register as primary inputs. Escalation paths for Sev 1 and Sev 2 defects will include QA Leadership, Engineering Management, Security, and Release Management.
+
+## 12. Approvals
+
+| Version Number | Revision Date (mm/dd/yyyy) | Department | Name and Role | Approval Method / Signature |
+|---|---|---|---|---|
+| 1.0 | 12/04/2026 | Quality Engineering | Senior QA Director & Release Risk Manager | Pending Architectural Approval |
+| 1.0 | 12/04/2026 | Engineering | <Section Details> | <Section Details> |
+| 1.0 | 12/04/2026 | Product | <Section Details> | <Section Details> |
+| 1.0 | 12/04/2026 | Security | <Section Details> | <Section Details> |
+| 1.0 | 12/04/2026 | Operations | <Section Details> | <Section Details> |
+
+## 13. Appendix
+
+### A. Mapped Inputs from Upstream Agents
+- IssueID: AD-488
+- Confidence Score: 73
+- Structured requirements covered: 15 primary requirements plus 6 identified gap closures
+- Testing levels: Component/UI, API, Service/Integration, System End-to-End, Security Validation, Performance/Non-Functional, Audit Logging Verification Level, Resilience/Fault Tolerance Validation Level
+- Testing types: Functional, Negative, Authentication/Authorization, Input Validation, Security, Integration, End-to-End, Performance, Compatibility of asynchronous UI state propagation, Audit Logging Validation, Guardrail/Circuit-Breaker Verification, Resilience/Fault Injection Testing
+
+### B. Example Objective Coverage Counts
+| Objective ID | Objective Description | Coverage Type |
+|---|---|---|
+| OBJ-01 | Validate avatar upload and crop capability for authenticated users only | Functional, E2E, Integration |
+| OBJ-02 | Verify UI access gating for valid versus expired or missing tokens | Authentication/Authorization, UI |
+| OBJ-03 | Confirm unauthorized requests are blocked with HTTP 401 | API, Security |
+| OBJ-04 | Validate 5.00MB acceptance and >5MB rejection | Input Validation, Gateway |
+| OBJ-05 | Verify JPEG and WebP accepted, unsupported formats rejected | Input Validation |
+| OBJ-06 | Prevent extension spoofing via magic numbers | Security, Input Validation |
+| OBJ-07 | Validate malware scan before storage | Security, Integration |
+| OBJ-08 | Confirm validated files stored in correct bucket location | Integration |
+| OBJ-09 | Verify immediate CDN invalidation after successful update | E2E, Infrastructure |
+| OBJ-10 | Measure complete flow within 2.0 seconds under 4G | Performance |
+| OBJ-11 | Verify avatar propagation across profile views and header bars | E2E, UI propagation |
+| OBJ-12 | Confirm dynamic DOM refresh without full page reload | UI, Compatibility |
+| OBJ-13 | Validate crop parameter bounds and persistence | Input Validation, Functional |
+| OBJ-14 | Validate near-expiry token and clock-skew scenarios | Authentication/Authorization |
+| OBJ-15 | Prove direct-to-storage bypass is blocked | Security, Infrastructure |
+| OBJ-16 | Confirm CDN edge propagation on public fetch path | E2E, Performance |
+| OBJ-17 | Validate p95 timing harness and percentile reporting | Performance |
+| OBJ-18 | Confirm observability and correlation trace completeness | Audit Logging Validation |
+
+### C. Placeholder Content
+<Section Details>
